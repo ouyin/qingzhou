@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="240" height="240" role="img" aria-label="轻舟吉祥物少女">
+  <defs>
+    <linearGradient id="bgGlow" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e6f7f5" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#ccfbf1" stop-opacity="0.55"/>
+    </linearGradient>
+    <linearGradient id="hairGrad" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#1e4d4b"/>
+      <stop offset="48%" stop-color="#134e4a"/>
+      <stop offset="100%" stop-color="#0f3a37"/>
+    </linearGradient>
+    <linearGradient id="hairBackGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#113836"/>
+      <stop offset="100%" stop-color="#0c2a29"/>
+    </linearGradient>
+    <linearGradient id="skinGrad" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#fff6f0"/>
+      <stop offset="100%" stop-color="#fde5d6"/>
+    </linearGradient>
+    <linearGradient id="eyeGrad" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#0b3b37"/>
+      <stop offset="42%" stop-color="#0d9488"/>
+      <stop offset="100%" stop-color="#5eead4"/>
+    </linearGradient>
+    <linearGradient id="coatGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#e8f3f2"/>
+    </linearGradient>
+    <linearGradient id="tealGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#14b8a6"/>
+      <stop offset="100%" stop-color="#0d9488"/>
+    </linearGradient>
+    <clipPath id="circleClip">
+      <circle cx="120" cy="120" r="108"/>
+    </clipPath>
+  </defs>
+
+  <!-- Soft jade mist backdrop -->
+  <circle cx="120" cy="120" r="110" fill="url(#bgGlow)" stroke="#99f6e4" stroke-width="2.5"/>
+
+  <g clip-path="url(#circleClip)">
+    <!-- Subtle decorative waves -->
+    <path d="M0 176 Q45 162 90 176 T180 176 T270 176 L270 240 L0 240 Z" fill="#99f6e4" opacity="0.35"/>
+    <path d="M-10 190 Q50 176 110 190 T230 190 L230 240 L-10 240 Z" fill="#5eead4" opacity="0.28"/>
+
+    <!-- Tiny floating sparkles -->
+    <g fill="#0d9488" opacity="0.45">
+      <path d="M46 66 L48.5 73 L55.5 75.5 L48.5 78 L46 85 L43.5 78 L36.5 75.5 L43.5 73 Z"/>
+      <circle cx="192" cy="64" r="3"/>
+      <circle cx="182" cy="90" r="2"/>
+      <circle cx="56" cy="112" r="2.2"/>
+    </g>
+
+    <!-- Back hair -->
+    <path d="M60 112 C54 148, 52 182, 62 206 C76 196, 86 194, 96 196 L144 196 C156 194, 168 198, 178 206 C188 180, 186 146, 178 110 C170 68, 148 44, 120 44 C90 44, 68 68, 60 112 Z" fill="url(#hairBackGrad)"/>
+
+    <!-- Side flowing locks -->
+    <path d="M68 124 C60 150, 56 172, 64 194 C72 182, 76 164, 78 144 Z" fill="url(#hairGrad)"/>
+    <path d="M172 124 C180 150, 184 172, 176 194 C168 182, 164 164, 162 144 Z" fill="url(#hairGrad)"/>
+
+    <!-- Neck -->
+    <path d="M107 152 L133 152 L135 182 L105 182 Z" fill="url(#skinGrad)"/>
+    <ellipse cx="120" cy="158" rx="14" ry="7" fill="#ecc4b0" opacity="0.5"/>
+
+    <!-- Shoulders & Porcelain-white Sailor Jacket -->
+    <path d="M62 232 C66 196, 84 174, 108 170 L132 170 C156 174, 174 196, 178 232 Z" fill="url(#coatGrad)" stroke="#cbd5e1" stroke-width="1.5"/>
+    <!-- Inner shirt -->
+    <path d="M108 170 L120 202 L132 170 Z" fill="#ffffff"/>
+    <!-- Jade-teal sailor collar -->
+    <path d="M84 178 L108 168 L120 198 L94 206 C86 198, 82 188, 84 178 Z" fill="url(#tealGrad)"/>
+    <path d="M156 178 L132 168 L120 198 L146 206 C154 198, 158 188, 156 178 Z" fill="url(#tealGrad)"/>
+    <!-- Crisp white stripe on collar -->
+    <path d="M89 182 L117 198" stroke="#f0fdfa" stroke-width="2" stroke-linecap="round"/>
+    <path d="M151 182 L123 198" stroke="#f0fdfa" stroke-width="2" stroke-linecap="round"/>
+    <!-- Bow ribbon -->
+    <path d="M120 196 L104 188 L108 202 Z" fill="#0f766e"/>
+    <path d="M120 196 L136 188 L132 202 Z" fill="#0f766e"/>
+    <path d="M120 198 L113 218 L120 212 L127 218 Z" fill="#14b8a6"/>
+    <circle cx="120" cy="196" r="4.5" fill="#ccfbf1" stroke="#0f766e" stroke-width="1.5"/>
+
+    <!-- Ears -->
+    <ellipse cx="77" cy="119" rx="7" ry="10" fill="url(#skinGrad)"/>
+    <ellipse cx="163" cy="119" rx="7" ry="10" fill="url(#skinGrad)"/>
+
+    <!-- Face -->
+    <path d="M77 104 C77 74, 96 62, 120 62 C144 62, 163 74, 163 104 C163 132, 146 155, 120 158 C94 155, 77 132, 77 104 Z" fill="url(#skinGrad)"/>
+
+    <!-- Blush -->
+    <ellipse cx="94" cy="131" rx="9" ry="4.5" fill="#fda4af" opacity="0.42"/>
+    <ellipse cx="146" cy="131" rx="9" ry="4.5" fill="#fda4af" opacity="0.42"/>
+
+    <!-- Eyebrows -->
+    <path d="M89 101 Q98 96 107 100" fill="none" stroke="#134e4a" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="M133 100 Q142 96 151 101" fill="none" stroke="#134e4a" stroke-width="2.2" stroke-linecap="round"/>
+
+    <!-- Left Eye -->
+    <g transform="translate(98,116)">
+      <ellipse cx="0" cy="0" rx="11.5" ry="12.5" fill="#ffffff"/>
+      <ellipse cx="0.5" cy="1" rx="8.8" ry="10.2" fill="url(#eyeGrad)"/>
+      <ellipse cx="0.5" cy="1.8" rx="4.2" ry="5" fill="#072b28"/>
+      <!-- Catchlights -->
+      <circle cx="-3.5" cy="-3.8" r="3" fill="#ffffff"/>
+      <circle cx="3.8" cy="4.2" r="1.6" fill="#ccfbf1"/>
+      <!-- Upper eyelash -->
+      <path d="M-12 -5 C-7 -13, 6 -13, 12 -4" fill="none" stroke="#0f2f2d" stroke-width="3.4" stroke-linecap="round"/>
+      <path d="M-13 -4 L-15 -7" stroke="#0f2f2d" stroke-width="2.2" stroke-linecap="round"/>
+      <!-- Lower lash -->
+      <path d="M-7 11 Q0 13 7 10" fill="none" stroke="#134e4a" stroke-width="1.2" stroke-linecap="round" opacity="0.55"/>
+    </g>
+
+    <!-- Right Eye -->
+    <g transform="translate(142,116)">
+      <ellipse cx="0" cy="0" rx="11.5" ry="12.5" fill="#ffffff"/>
+      <ellipse cx="-0.5" cy="1" rx="8.8" ry="10.2" fill="url(#eyeGrad)"/>
+      <ellipse cx="-0.5" cy="1.8" rx="4.2" ry="5" fill="#072b28"/>
+      <!-- Catchlights -->
+      <circle cx="-3.5" cy="-3.8" r="3" fill="#ffffff"/>
+      <circle cx="3.8" cy="4.2" r="1.6" fill="#ccfbf1"/>
+      <!-- Upper eyelash -->
+      <path d="M-12 -4 C-6 -13, 7 -13, 12 -5" fill="none" stroke="#0f2f2d" stroke-width="3.4" stroke-linecap="round"/>
+      <path d="M13 -4 L15 -7" stroke="#0f2f2d" stroke-width="2.2" stroke-linecap="round"/>
+      <!-- Lower lash -->
+      <path d="M-7 10 Q0 13 7 11" fill="none" stroke="#134e4a" stroke-width="1.2" stroke-linecap="round" opacity="0.55"/>
+    </g>
+
+    <!-- Cute tiny nose & gentle smile -->
+    <circle cx="120" cy="129" r="1.2" fill="#d49e88"/>
+    <path d="M113 139 Q120 145 127 139" fill="none" stroke="#b4695c" stroke-width="2.2" stroke-linecap="round"/>
+
+    <!-- Front anime bangs -->
+    <path d="M68 106 C68 62, 92 40, 120 40 C148 40, 172 62, 172 106 C168 88, 160 78, 152 74 C153 88, 149 98, 143 105 C140 90, 134 78, 128 73 C128 88, 124 98, 118 105 C115 89, 108 79, 102 74 C101 88, 96 97, 89 105 C87 92, 82 82, 76 76 C73 86, 70 96, 68 106 Z" fill="url(#hairGrad)"/>
+
+    <!-- Glossy anime hair halo highlight -->
+    <path d="M84 74 Q102 64 114 70" fill="none" stroke="#5eead4" stroke-width="3" stroke-linecap="round" opacity="0.45"/>
+    <path d="M130 68 Q144 65 156 76" fill="none" stroke="#5eead4" stroke-width="3" stroke-linecap="round" opacity="0.45"/>
+
+    <!-- Little ahoge (hair tuft) -->
+    <path d="M118 42 C116 26, 128 20, 134 28 C126 28, 122 34, 122 42 Z" fill="url(#hairGrad)"/>
+
+    <!-- Jade-teal origami paper boat hairpin (轻舟 signature!) -->
+    <g transform="translate(150, 74) rotate(18)">
+      <path d="M-14 4 L14 4 L9 11 L-9 11 Z" fill="#0d9488" stroke="#f0fdfa" stroke-width="1"/>
+      <path d="M0 -8 L8 4 L-8 4 Z" fill="#5eead4" stroke="#f0fdfa" stroke-width="1"/>
+      <path d="M-14 4 L-4 -1 L-8 4 Z" fill="#14b8a6"/>
+      <path d="M14 4 L4 -1 L8 4 Z" fill="#14b8a6"/>
+    </g>
+
+    <!-- Cute floating origami paper boat on bottom right wave -->
+    <g transform="translate(174, 200) rotate(-6)">
+      <path d="M-18 4 L18 4 L11 13 L-11 13 Z" fill="#ffffff" stroke="#0d9488" stroke-width="1.5"/>
+      <path d="M0 -11 L10 4 L-10 4 Z" fill="#ccfbf1" stroke="#0d9488" stroke-width="1.5"/>
+      <path d="M-18 4 L-5 -2 L-10 4 Z" fill="#5eead4" opacity="0.8"/>
+    </g>
+  </g>
+</svg>

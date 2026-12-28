@@ -1,0 +1,1986 @@
+import ctypes
+import json
+import math
+import os
+import re
+import secrets
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import webbrowser
+import zlib
+from collections import deque
+from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+# ==============================================================================
+# 轻舟 — 独立极简智能代理客户端后端（零第三方依赖）
+# ==============================================================================
+APP_NAME = "轻舟"
+APP_VERSION = "1.4.0"
+IS_FROZEN = getattr(sys, "frozen", False)
+BASE_DIR = Path(sys.executable).resolve().parent if IS_FROZEN else Path(__file__).resolve().parent
+RES_DIR = Path(getattr(sys, "_MEIPASS", BASE_DIR)) if IS_FROZEN else BASE_DIR
+CORE_DIR = (RES_DIR if IS_FROZEN else BASE_DIR) / "core"
+CORE_EXE = CORE_DIR / "mihomo.exe"
+
+
+def resolve_config_dir() -> Path:
+    env_dir = os.environ.get("QINGZHOU_CONFIG_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir)
+    portable_dir = BASE_DIR / "config"
+    # Local dev or portable ZIP with config.yaml next to exe keeps using ./config
+    if not IS_FROZEN or (portable_dir / "config.yaml").exists():
+        return portable_dir
+    appdata = os.environ.get("APPDATA", "").strip()
+    if appdata:
+        return Path(appdata) / "Qingzhou"
+    return Path.home() / ".qingzhou"
+
+
+CONFIG_DIR = resolve_config_dir()
+CONFIG_FILE = CONFIG_DIR / "config.yaml"
+META_FILE = CONFIG_DIR / "profile_meta.json"
+TRAFFIC_FILE = CONFIG_DIR / "traffic_stats.json"
+RULES_FILE = CONFIG_DIR / "custom_rules.json"
+PREFS_FILE = CONFIG_DIR / "user_prefs.json"
+LOG_FILE = CONFIG_DIR / "mihomo.log"
+UI_FILE = RES_DIR / "ui" / "index.html"
+ICON_FILE = RES_DIR / "ui" / "qingzhou.ico"
+AUTOSTART_NAME = "QingZhouProxy"
+
+WEB_HOST = "127.0.0.1"
+WEB_PORT = 8765
+MIHOMO_HOST = "127.0.0.1"
+MIHOMO_PORT = 9090
+MIHOMO_API = "http://" + f"{MIHOMO_HOST}:{MIHOMO_PORT}"
+MIHOMO_SECRET = secrets.token_urlsafe(16)
+PROXY_ADDR = "127.0.0.1:7890"
+PROXY_OVERRIDE = "localhost;127.*;10.*;172.16.*;192.168.*;<local>"
+DELAY_TEST_URL = "http://" + "www.gstatic.com/generate_204"
+RULE_MARKER_START = "# >>> QingZhou Custom Rules Start"
+RULE_MARKER_END = "# <<< QingZhou Custom Rules End"
+
+DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+UPDATE_MANIFEST_URL = os.environ.get("QINGZHOU_UPDATE_URL", "").strip()
+
+
+def _parse_semver(ver: str) -> tuple:
+    clean = ver.strip().lstrip("vV").split("-", 1)[0]
+    nums = []
+    for part in clean.split("."):
+        nums.append(int(part) if part.isdigit() else 0)
+    while len(nums) < 3:
+        nums.append(0)
+    return tuple(nums[:3])
+
+
+def _get_update_manifest_url() -> str:
+    if UPDATE_MANIFEST_URL:
+        return UPDATE_MANIFEST_URL
+    try:
+        if PREFS_FILE.exists():
+            prefs = json.loads(PREFS_FILE.read_text(encoding="utf-8"))
+            url = str(prefs.get("update_url", "")).strip()
+            if url:
+                return url
+    except Exception:
+        pass
+    return ""
+
+
+def check_for_update(timeout: float = 5.0) -> dict:
+    manifest_url = _get_update_manifest_url()
+    if not manifest_url:
+        return {
+            "ok": False,
+            "current_version": APP_VERSION,
+            "has_update": False,
+            "error": "未配置更新清单地址（请设置环境变量 QINGZHOU_UPDATE_URL 或在 user_prefs.json 中填入 update_url）",
+        }
+    try:
+        req = urllib.request.Request(
+            manifest_url,
+            headers={"User-Agent": f"Qingzhou/{APP_VERSION}"},
+        )
+        with DIRECT_OPENER.open(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        latest_ver = str(data.get("version", "")).strip().lstrip("vV")
+        has_update = bool(latest_ver) and _parse_semver(latest_ver) > _parse_semver(APP_VERSION)
+        platforms = data.get("platforms") or {}
+        return {
+            "ok": True,
+            "current_version": APP_VERSION,
+            "latest_version": latest_ver,
+            "tag": data.get("tag") or (f"v{latest_ver}" if latest_ver else ""),
+            "has_update": has_update,
+            "force_update": bool(data.get("force_update", False)),
+            "notes": data.get("notes", ""),
+            "release_url": data.get("release_url", ""),
+            "installer": platforms.get("windows-x86_64"),
+            "portable": platforms.get("windows-x86_64-portable"),
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "current_version": APP_VERSION,
+            "has_update": False,
+            "error": str(exc),
+        }
+
+core_proc = None
+core_log_handle = None
+core_start_ts = None
+core_lock = threading.Lock()
+tun_lock = threading.Lock()
+sysproxy_lock = threading.Lock()
+server_ref = None
+
+stats_lock = threading.Lock()
+seen_conns = {}
+traffic_stats = {
+    "total_up": 0,
+    "total_down": 0,
+    "total_reqs": 0,
+    "by_host": {},
+    "by_node": {},
+    "by_app": {},
+    "by_route": {},
+    "hourly": {},
+    "daily": {},
+    "recent_reqs": [],
+}
+live_state = {
+    "up": 0,
+    "down": 0,
+    "peak_up": 0,
+    "peak_down": 0,
+    "active": 0,
+    "conns": [],
+    "scene": "daily",
+}
+_last_save_ts = 0.0
+
+
+def _is_windows() -> bool:
+    return sys.platform == "win32"
+
+
+def _load_json(path: Path, default):
+    if path.exists():
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return default
+
+
+def _save_json(path: Path, obj):
+    try:
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _load_traffic_stats():
+    saved = _load_json(TRAFFIC_FILE, {})
+    for k in traffic_stats:
+        if k in saved:
+            traffic_stats[k] = saved[k]
+
+
+def _save_traffic_stats():
+    _save_json(TRAFFIC_FILE, traffic_stats)
+
+
+def load_custom_rules() -> list:
+    data = _load_json(RULES_FILE, [])
+    return data if isinstance(data, list) else []
+
+
+def save_custom_rules(rules: list):
+    _save_json(RULES_FILE, rules)
+
+
+def _is_group_type(t: str) -> bool:
+    return t in ("Selector", "URLTest", "Fallback", "LoadBalance")
+
+
+def load_prefs() -> dict:
+    data = _load_json(PREFS_FILE, {})
+    return data if isinstance(data, dict) else {}
+
+
+def save_prefs(prefs: dict):
+    _save_json(PREFS_FILE, prefs)
+
+
+def _png_chunk(tag: bytes, data: bytes) -> bytes:
+    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+
+def ensure_xidu_icon() -> Path:
+    """用纯 Python 生成轻舟圆角青玉波纹桌面图标 ui/qingzhou.ico（零第三方依赖）。"""
+    if ICON_FILE.exists() and ICON_FILE.stat().st_size > 1000:
+        return ICON_FILE
+    size = 128
+    raw = bytearray()
+    half = size / 2.0
+    r = size * 0.24
+    for y in range(size):
+        raw.append(0)
+        for x in range(size):
+            dx = max(abs(x - half + 0.5) - (half - r - 1), 0.0)
+            dy = max(abs(y - half + 0.5) - (half - r - 1), 0.0)
+            dist = math.hypot(dx, dy) - r
+            if dist > 0.8:
+                raw.extend((0, 0, 0, 0))
+                continue
+            alpha = 255 if dist < -0.5 else int(max(0.0, min(1.0, (0.8 - dist) / 1.3)) * 255)
+            t = (x + y) / (2.0 * size)
+            bg_r = int(45 * (1 - t) + 13 * t)
+            bg_g = int(212 * (1 - t) + 148 * t)
+            bg_b = int(191 * (1 - t) + 136 * t)
+            nx = x / size
+            ny = y / size
+            ink = 0.0
+            if 0.16 <= nx <= 0.84:
+                w1 = 0.39 + 0.11 * math.sin((nx - 0.16) / 0.68 * 2.0 * math.pi)
+                w2 = 0.63 + 0.11 * math.sin((nx - 0.16) / 0.68 * 2.0 * math.pi)
+                d = min(abs(ny - w1), abs(ny - w2))
+                if d < 0.058:
+                    ink = 1.0 if d < 0.044 else max(0.0, (0.058 - d) / 0.014)
+            raw.extend((int(bg_r * (1 - ink) + 4 * ink), int(bg_g * (1 - ink) + 47 * ink), int(bg_b * (1 - ink) + 46 * ink), alpha))
+    ihdr = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr) + _png_chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + _png_chunk(b"IEND", b"")
+    ico = struct.pack("<HHH", 0, 1, 1) + struct.pack("<BBBBHHII", size, size, 0, 0, 1, 32, len(png), 22) + png
+    ICON_FILE.parent.mkdir(parents=True, exist_ok=True)
+    ICON_FILE.write_bytes(ico)
+    return ICON_FILE
+
+
+def _pythonw_exe() -> str:
+    cand = Path(sys.executable).with_name("pythonw.exe")
+    return str(cand if cand.exists() else Path(sys.executable))
+
+
+def _desktop_shortcut_path() -> Path:
+    return Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Desktop" / "轻舟.lnk"
+
+
+def _startmenu_shortcut_path() -> Path:
+    appdata = os.environ.get("APPDATA", str(Path.home()))
+    return Path(appdata) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "轻舟.lnk"
+
+
+def get_autostart() -> bool:
+    if not _is_windows():
+        return False
+    import winreg
+    key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_READ) as key:
+            winreg.QueryValueEx(key, AUTOSTART_NAME)
+            return True
+    except Exception:
+        return False
+
+
+def set_autostart(enable: bool) -> dict:
+    if not _is_windows():
+        return {"ok": False, "error": "开机自启仅支持 Windows"}
+    import winreg
+    key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
+            if enable:
+                cmd = f'"{_pythonw_exe()}" "{Path(__file__).resolve()}"'
+                winreg.SetValueEx(key, AUTOSTART_NAME, 0, winreg.REG_SZ, cmd)
+            else:
+                try:
+                    winreg.DeleteValue(key, AUTOSTART_NAME)
+                except FileNotFoundError:
+                    pass
+        return {"ok": True, "autostart": get_autostart()}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
+def create_shortcuts() -> dict:
+    if not _is_windows():
+        return {"ok": False, "error": "仅支持 Windows 创建快捷方式"}
+    try:
+        icon = ensure_xidu_icon()
+        pyw = _pythonw_exe().replace("'", "''")
+        script = str(Path(__file__).resolve()).replace("'", "''")
+        workdir = str(BASE_DIR).replace("'", "''")
+        ico = str(icon).replace("'", "''")
+        desktop_lnk = str(_desktop_shortcut_path()).replace("'", "''")
+        menu_lnk = str(_startmenu_shortcut_path()).replace("'", "''")
+        ps = (
+            "$ws = New-Object -ComObject WScript.Shell; "
+            f"foreach ($p in @('{desktop_lnk}', '{menu_lnk}')) {{ "
+            "$d = Split-Path -Parent $p; if (-not (Test-Path $p) -and -not (Test-Path $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }; "
+            "$s = $ws.CreateShortcut($p); "
+            f"$s.TargetPath = '{pyw}'; "
+            f"$s.Arguments = '\"{script}\"'; "
+            f"$s.WorkingDirectory = '{workdir}'; "
+            f"$s.IconLocation = '{ico}'; "
+            "$s.Description = '轻舟 智能代理客户端'; "
+            "$s.Save() }"
+        )
+        subprocess.run(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+            check=True,
+            timeout=10,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+        for old_lnk in (
+            Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Desktop" / "轻舟 QingZhou.lnk",
+            Path(os.environ.get("APPDATA", str(Path.home()))) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "轻舟 QingZhou.lnk",
+        ):
+            try:
+                if old_lnk.exists():
+                    old_lnk.unlink()
+            except Exception:
+                pass
+        return {"ok": True, "desktop": str(_desktop_shortcut_path()), "startmenu": str(_startmenu_shortcut_path()), "icon": str(icon)}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
+def remove_shortcuts() -> dict:
+    removed = []
+    for p in (
+        _desktop_shortcut_path(),
+        _startmenu_shortcut_path(),
+        Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Desktop" / "轻舟 QingZhou.lnk",
+        Path(os.environ.get("APPDATA", str(Path.home()))) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "轻舟 QingZhou.lnk",
+    ):
+        try:
+            if p.exists():
+                p.unlink()
+                removed.append(str(p))
+        except Exception:
+            pass
+    set_autostart(False)
+    return {"ok": True, "removed": removed}
+
+
+def is_admin() -> bool:
+    if not _is_windows():
+        return False
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def _check_tun_active() -> bool:
+    try:
+        cfg = mihomo_request("GET", "/configs", timeout=2.0)
+        return bool((cfg.get("tun") or {}).get("enable", False))
+    except Exception:
+        return False
+
+
+def set_tun(enable: bool) -> dict:
+    if not tun_lock.acquire(blocking=False):
+        return {"ok": False, "error": "虚拟网卡正在切换中，请稍候"}
+    try:
+        if not is_api_online():
+            return {"ok": False, "error": "请先点击「立即连接」启动内核"}
+        if enable and not is_admin():
+            return {"ok": False, "need_admin": True, "error": "开启虚拟网卡需要管理员权限"}
+        if enable:
+            payload = {
+                "tun": {
+                    "enable": True,
+                    "stack": "mixed",
+                    "auto-route": True,
+                    "auto-detect-interface": True,
+                    "dns-hijack": ["any:53"],
+                }
+            }
+        else:
+            payload = {"tun": {"enable": False}}
+        mihomo_request("PATCH", "/configs", payload, timeout=5)
+        time.sleep(0.5)
+        active = _check_tun_active()
+
+        # 如果内核仍是旧的无权限进程（会导致 Access is denied），自动用当前管理员权限重启内核后再试一次
+        if enable and not active:
+            stop_core()
+            kill_stale_mihomo()
+            r = start_core()
+            if r.get("ok"):
+                enforce_pinned_hk_node(force_hk=False)
+                mihomo_request("PATCH", "/configs", payload, timeout=5)
+                time.sleep(0.6)
+                active = _check_tun_active()
+
+        if enable and not active:
+            return {"ok": False, "need_admin": True, "error": "虚拟网卡启动失败，需要管理员权限"}
+
+        prefs = load_prefs()
+        prefs["tun_enabled"] = bool(active)
+        save_prefs(prefs)
+        return {"ok": True, "tun_enabled": bool(active)}
+    except Exception as e:
+        return {"ok": False, "error": f"切换虚拟网卡失败：{e}"}
+    finally:
+        tun_lock.release()
+
+
+def relaunch_as_admin(enable_tun_after: bool = False) -> dict:
+    if not _is_windows():
+        return {"ok": False, "error": "仅支持 Windows"}
+    try:
+        if enable_tun_after:
+            prefs = load_prefs()
+            prefs["pending_tun_on"] = True
+            save_prefs(prefs)
+        pyw = _pythonw_exe()
+        script = str(Path(__file__).resolve())
+        stop_core()
+        kill_stale_mihomo()
+        rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", pyw, f'"{script}"', str(BASE_DIR), 1)
+        if rc > 32:
+            threading.Timer(0.3, shutdown_all).start()
+            return {"ok": True}
+        if enable_tun_after:
+            prefs = load_prefs()
+            prefs["pending_tun_on"] = False
+            save_prefs(prefs)
+        return {"ok": False, "error": "未授予管理员权限"}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
+def get_settings_info() -> dict:
+    prefs = load_prefs()
+    allow_lan = False
+    if is_api_online():
+        try:
+            cfg = mihomo_request("GET", "/configs", timeout=1.0)
+            allow_lan = bool(cfg.get("allow-lan", False))
+        except Exception:
+            pass
+    return {
+        "ok": True,
+        "autostart": get_autostart(),
+        "auto_connect": bool(prefs.get("auto_connect", False)),
+        "pinned_node": prefs.get("pinned_node", ""),
+        "allow_lan": allow_lan,
+        "lan_ip": get_lan_ip(),
+        "proxy_addr": PROXY_ADDR,
+        "icon_exists": ICON_FILE.exists(),
+        "shortcut_exists": _desktop_shortcut_path().exists(),
+    }
+
+
+def enforce_pinned_hk_node(force_hk: bool = False) -> dict:
+    """锁定固定香港节点（或用户手动指定的节点），禁止自动跳 IP。"""
+    if not is_api_online():
+        return {"ok": False, "error": "内核未运行"}
+    try:
+        data = mihomo_request("GET", "/proxies", timeout=3)
+        proxies = data.get("proxies", {})
+        groups = [
+            (n, info)
+            for n, info in proxies.items()
+            if info.get("type") == "Selector" and n != "GLOBAL"
+        ]
+        if not groups:
+            return {"ok": False, "error": "未找到可锁定的策略组"}
+        gname, ginfo = groups[0]
+        candidates = ginfo.get("all") or []
+        real_nodes = [c for c in candidates if not _is_group_type(proxies.get(c, {}).get("type", ""))]
+        prefs = load_prefs()
+        pinned = prefs.get("pinned_node", "")
+
+        target = None
+        if not force_hk and pinned and pinned in real_nodes:
+            target = pinned
+        else:
+            hk_nodes = [c for c in real_nodes if any(k in c for k in ("香港", "HK", "Hong Kong"))]
+            target = hk_nodes[0] if hk_nodes else (real_nodes[0] if real_nodes else None)
+
+        if not target:
+            return {"ok": False, "error": "未找到可用的固定节点"}
+
+        if ginfo.get("now") != target:
+            mihomo_request("PUT", f"/proxies/{urllib.parse.quote(gname, safe='')}", {"name": target}, timeout=3)
+        prefs["pinned_node"] = target
+        prefs["lock_ip"] = True
+        save_prefs(prefs)
+        return {"ok": True, "group": gname, "node": target}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
+def _get_primary_group_name() -> str:
+    info = get_profile_info()
+    names = info.get("group_names") or []
+    return names[0] if names else "PROXY"
+
+
+def apply_custom_rules_to_yaml() -> dict:
+    """将自定义域名分流规则安全注入到 config.yaml 的 rules: 顶部，并热重载内核。"""
+    if not CONFIG_FILE.exists():
+        return {"ok": False, "error": "config.yaml 不存在"}
+    rules = load_custom_rules()
+    text = CONFIG_FILE.read_text(encoding="utf-8", errors="replace")
+
+    pattern = re.compile(
+        rf"\n?\s*{re.escape(RULE_MARKER_START)}.*?{re.escape(RULE_MARKER_END)}\n?",
+        flags=re.S,
+    )
+    text = pattern.sub("\n", text)
+
+    primary_group = _get_primary_group_name()
+    if rules:
+        block_lines = [f"    {RULE_MARKER_START}"]
+        for r in rules:
+            dom = r.get("domain", "").strip()
+            act = r.get("action", "DIRECT").upper()
+            target = "DIRECT" if act == "DIRECT" else ("REJECT" if act == "REJECT" else primary_group)
+            if dom:
+                if re.match(r"^\d+\.\d+\.\d+\.\d+$", dom):
+                    block_lines.append(f"    - 'IP-CIDR,{dom}/32,{target},no-resolve'")
+                else:
+                    block_lines.append(f"    - 'DOMAIN-SUFFIX,{dom},{target}'")
+        block_lines.append(f"    {RULE_MARKER_END}")
+        block = "\n".join(block_lines) + "\n"
+
+        m = re.search(r"(^rules:\s*\n)", text, flags=re.M)
+        if m:
+            idx = m.end()
+            text = text[:idx] + block + text[idx:]
+        else:
+            text += "\nrules:\n" + block
+
+    tmp_cfg = CONFIG_DIR / "config.yaml.tmp"
+    tmp_cfg.write_text(text, encoding="utf-8")
+    ok, err_msg = validate_config_file(tmp_cfg)
+    if not ok:
+        try:
+            tmp_cfg.unlink()
+        except Exception:
+            pass
+        return {"ok": False, "error": f"规则校验未通过，已保持原配置：{err_msg}"}
+    os.replace(tmp_cfg, CONFIG_FILE)
+
+    reloaded = False
+    if is_api_online():
+        try:
+            mihomo_request("PUT", "/configs?force=true", {"path": str(CONFIG_FILE)}, timeout=6)
+            reloaded = True
+        except Exception:
+            pass
+    return {"ok": True, "reloaded": reloaded, "count": len(rules)}
+
+
+def validate_config_file(path: Path) -> tuple[bool, str]:
+    if not CORE_EXE.exists():
+        return True, ""
+    try:
+        res = subprocess.run(
+            [str(CORE_EXE), "-t", "-d", str(CONFIG_DIR), "-f", str(path)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+            creationflags=subprocess.CREATE_NO_WINDOW if _is_windows() else 0,
+        )
+        if res.returncode == 0:
+            return True, ""
+        tail = " ".join((res.stdout or "").strip().splitlines()[-2:])
+        return False, tail[:240] or "配置文件语法错误"
+    except subprocess.TimeoutExpired:
+        return False, "配置校验超时（>5秒）"
+    except Exception as e:
+        return False, str(e)
+
+
+def upsert_custom_rule(domain: str, action: str) -> dict:
+    domain = domain.strip().lower()
+    if not domain or domain == "未知":
+        return {"ok": False, "error": "无效域名"}
+    action = action.upper()
+    if action not in ("DIRECT", "PROXY", "REJECT"):
+        return {"ok": False, "error": "不支持的规则动作"}
+    rules = [r for r in load_custom_rules() if r.get("domain", "").lower() != domain]
+    rules.insert(0, {"domain": domain, "action": action, "ts": datetime.now().strftime("%Y-%m-%d %H:%M")})
+    save_custom_rules(rules)
+    res = apply_custom_rules_to_yaml()
+    return {**res, "rules": rules}
+
+
+def delete_custom_rule(domain: str) -> dict:
+    domain = domain.strip().lower()
+    rules = [r for r in load_custom_rules() if r.get("domain", "").lower() != domain]
+    save_custom_rules(rules)
+    res = apply_custom_rules_to_yaml()
+    return {**res, "rules": rules}
+
+
+def get_lan_ip() -> str:
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("223.5.5.5", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:
+        return "127.0.0.1"
+
+
+def get_memory_info() -> dict:
+    core_mb = 0.0
+    app_mb = 0.0
+    if _is_windows():
+        try:
+            ps = (
+                "$c=(Get-Process -Name 'mihomo' -ErrorAction SilentlyContinue | Measure-Object WorkingSet64 -Sum).Sum; "
+                "$p=(Get-Process -Id " + str(os.getpid()) + " -ErrorAction SilentlyContinue).WorkingSet64; "
+                "Write-Output \"$c,$p\""
+            )
+            out = subprocess.check_output(
+                ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
+                timeout=5,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            ).decode("utf-8", errors="ignore").strip()
+            parts = out.split(",")
+            if len(parts) == 2:
+                core_mb = round((int(parts[0] or 0)) / (1024 * 1024), 1)
+                app_mb = round((int(parts[1] or 0)) / (1024 * 1024), 1)
+        except Exception:
+            pass
+    return {"core_mb": core_mb, "app_mb": app_mb, "total_mb": round(core_mb + app_mb, 1)}
+
+
+def _traffic_collector_loop():
+    global _last_save_ts
+    last_up_sum = None
+    last_down_sum = None
+    last_ts = time.time()
+
+    while True:
+        time.sleep(2.0)
+        try:
+            data = mihomo_request("GET", "/connections", timeout=2.0)
+        except Exception:
+            with stats_lock:
+                live_state["up"] = 0
+                live_state["down"] = 0
+                live_state["active"] = 0
+                live_state["conns"] = []
+            continue
+
+        now = time.time()
+        dt = max(now - last_ts, 0.5)
+        last_ts = now
+
+        conns = data.get("connections") or []
+        cur_up_total = int(data.get("uploadTotal") or 0)
+        cur_down_total = int(data.get("downloadTotal") or 0)
+
+        spd_up = max(0, cur_up_total - last_up_sum) / dt if last_up_sum is not None else 0
+        spd_down = max(0, cur_down_total - last_down_sum) / dt if last_down_sum is not None else 0
+        last_up_sum = cur_up_total
+        last_down_sum = cur_down_total
+
+        day_key = datetime.now().strftime("%Y-%m-%d")
+        hour_key = datetime.now().strftime("%Y-%m-%d %H")
+        time_short = datetime.now().strftime("%H:%M")
+        active_ids = set()
+        cur_list = []
+
+        with stats_lock:
+            total_du = 0
+            total_dd = 0
+            for c in conns:
+                cid = c.get("id", "")
+                if not cid:
+                    continue
+                active_ids.add(cid)
+                up = int(c.get("upload") or 0)
+                down = int(c.get("download") or 0)
+                is_first = cid not in seen_conns
+                prev_up, prev_down = seen_conns.get(cid, (0, 0))
+                du = max(0, up - prev_up)
+                dd = max(0, down - prev_down)
+                seen_conns[cid] = (up, down)
+
+                meta = c.get("metadata") or {}
+                host = meta.get("host") or meta.get("destinationIP") or "未知"
+                chains = c.get("chains") or []
+                node = chains[0] if chains else "DIRECT"
+                rule = c.get("rule") or "MATCH"
+                rule_payload = c.get("rulePayload") or ""
+                rule_label = f"{rule} ({rule_payload})" if rule_payload else rule
+                route_cat = "直连" if node == "DIRECT" else ("拦截" if node == "REJECT" else "代理")
+                proc_path = meta.get("processPath") or ""
+                app_name = Path(proc_path).name if proc_path else "浏览器/系统"
+
+                if is_first:
+                    traffic_stats["total_reqs"] += 1
+                    traffic_stats["recent_reqs"].insert(
+                        0,
+                        {
+                            "time": time_short,
+                            "host": host,
+                            "node": node,
+                            "rule": rule_label,
+                            "route": route_cat,
+                            "app": app_name,
+                            "total": up + down,
+                        },
+                    )
+                    if len(traffic_stats["recent_reqs"]) > 80:
+                        traffic_stats["recent_reqs"] = traffic_stats["recent_reqs"][:80]
+
+                if du > 0 or dd > 0:
+                    total_du += du
+                    total_dd += dd
+                    traffic_stats["total_up"] += du
+                    traffic_stats["total_down"] += dd
+
+                    h = traffic_stats["by_host"].setdefault(
+                        host,
+                        {"up": 0, "down": 0, "hits": 0, "last_node": node, "last_rule": rule_label, "last_app": app_name, "last_seen": 0},
+                    )
+                    h["up"] += du
+                    h["down"] += dd
+                    if is_first:
+                        h["hits"] += 1
+                    h["last_node"] = node
+                    h["last_rule"] = rule_label
+                    h["last_app"] = app_name
+                    h["last_seen"] = int(now)
+
+                    n = traffic_stats["by_node"].setdefault(node, {"up": 0, "down": 0, "hits": 0})
+                    n["up"] += du
+                    n["down"] += dd
+                    if is_first:
+                        n["hits"] += 1
+
+                    a = traffic_stats["by_app"].setdefault(app_name, {"up": 0, "down": 0, "hits": 0})
+                    a["up"] += du
+                    a["down"] += dd
+                    if is_first:
+                        a["hits"] += 1
+
+                    rt = traffic_stats["by_route"].setdefault(route_cat, {"up": 0, "down": 0})
+                    rt["up"] += du
+                    rt["down"] += dd
+
+                cur_list.append(
+                    {
+                        "time": time_short,
+                        "host": host,
+                        "node": node,
+                        "rule": rule_label,
+                        "route": route_cat,
+                        "app": app_name,
+                        "up": up,
+                        "down": down,
+                        "total": up + down,
+                    }
+                )
+
+            if total_du > 0 or total_dd > 0:
+                hb = traffic_stats["hourly"].setdefault(hour_key, {"up": 0, "down": 0})
+                hb["up"] += total_du
+                hb["down"] += total_dd
+                db = traffic_stats["daily"].setdefault(day_key, {"up": 0, "down": 0})
+                db["up"] += total_du
+                db["down"] += total_dd
+
+            if len(seen_conns) > 2500:
+                for k in list(seen_conns.keys()):
+                    if k not in active_ids:
+                        seen_conns.pop(k, None)
+
+            if len(traffic_stats["by_host"]) > 200:
+                items = sorted(
+                    traffic_stats["by_host"].items(),
+                    key=lambda kv: kv[1]["up"] + kv[1]["down"],
+                    reverse=True,
+                )[:150]
+                traffic_stats["by_host"] = dict(items)
+
+            cur_list.sort(key=lambda x: x["total"], reverse=True)
+            live_state["up"] = round(spd_up)
+            live_state["down"] = round(spd_down)
+            live_state["peak_up"] = max(live_state["peak_up"], round(spd_up))
+            live_state["peak_down"] = max(live_state["peak_down"], round(spd_down))
+            live_state["active"] = len(conns)
+            live_state["conns"] = cur_list[:40]
+
+        if now - _last_save_ts > 15:
+            _last_save_ts = now
+            _save_traffic_stats()
+
+
+# ---------------- 系统与内核 ----------------
+def _refresh_wininet():
+    if not _is_windows():
+        return
+    try:
+        fn = ctypes.windll.wininet.InternetSetOptionW
+        fn(0, 39, 0, 0)
+        fn(0, 37, 0, 0)
+    except Exception:
+        pass
+
+
+def get_sysproxy_status() -> dict:
+    if not _is_windows():
+        return {"enabled": False, "server": "", "supported": False}
+    import winreg
+
+    key_path = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_READ) as key:
+            enabled, _ = winreg.QueryValueEx(key, "ProxyEnable")
+            try:
+                server, _ = winreg.QueryValueEx(key, "ProxyServer")
+            except FileNotFoundError:
+                server = ""
+            return {"enabled": bool(enabled), "server": str(server), "supported": True}
+    except Exception as e:
+        return {"enabled": False, "server": "", "supported": True, "error": str(e)}
+
+
+def set_sysproxy(enable: bool, server: str = PROXY_ADDR) -> dict:
+    if not _is_windows():
+        return {"ok": False, "error": "系统代理开关仅支持 Windows"}
+    import winreg
+
+    key_path = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
+    with sysproxy_lock:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
+                if enable:
+                    # Windows 下禁用 PAC 会清掉代理标志，参考 Clash Verge 先清 PAC 再开全局代理
+                    try:
+                        winreg.DeleteValue(key, "AutoConfigURL")
+                    except FileNotFoundError:
+                        pass
+                winreg.SetValueEx(key, "ProxyEnable", 0, winreg.REG_DWORD, 1 if enable else 0)
+                if enable:
+                    winreg.SetValueEx(key, "ProxyServer", 0, winreg.REG_SZ, server)
+                    winreg.SetValueEx(key, "ProxyOverride", 0, winreg.REG_SZ, PROXY_OVERRIDE)
+            _refresh_wininet()
+            return {"ok": True, **get_sysproxy_status()}
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+
+def mihomo_request(method: str, path: str, data: dict | None = None, timeout: float = 5.0):
+    url = f"{MIHOMO_API}{path}"
+    headers = {"Content-Type": "application/json"}
+    if MIHOMO_SECRET:
+        headers["Authorization"] = f"Bearer {MIHOMO_SECRET}"
+    body = json.dumps(data).encode("utf-8") if data is not None else None
+    req = urllib.request.Request(url, data=body, headers=headers, method=method)
+    with DIRECT_OPENER.open(req, timeout=timeout) as resp:
+        raw = resp.read().decode("utf-8")
+        return json.loads(raw) if raw else {}
+
+
+def is_api_online() -> bool:
+    try:
+        mihomo_request("GET", "/configs", timeout=1.0)
+        return True
+    except Exception:
+        return False
+
+
+def is_core_running() -> bool:
+    with core_lock:
+        return core_proc is not None and core_proc.poll() is None
+
+
+def read_logs(max_lines: int = 120) -> str:
+    if not LOG_FILE.exists():
+        return "暂无日志。启动连接后会记录运行输出。"
+    try:
+        with open(LOG_FILE, "r", encoding="utf-8", errors="replace") as f:
+            tail = deque(f, maxlen=max_lines)
+        text = "".join(tail).rstrip("\r\n")
+        return text if text else "暂无日志输出。"
+    except Exception as e:
+        return f"读取日志失败：{e}"
+
+
+def kill_stale_mihomo():
+    if not _is_windows():
+        return
+    try:
+        subprocess.run(
+            ["taskkill", "/F", "/IM", "mihomo.exe"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        )
+    except Exception:
+        pass
+
+
+def cleanup_bad_geoip():
+    geoip_path = CONFIG_DIR / "geoip.metadb"
+    if not geoip_path.exists():
+        return
+    need_remove = False
+    try:
+        if geoip_path.stat().st_size < 1024 * 100:
+            need_remove = True
+        elif LOG_FILE.exists():
+            txt = LOG_FILE.read_text(encoding="utf-8", errors="replace")
+            if "MMDB invalid" in txt or "can't initial GeoIP" in txt:
+                need_remove = True
+    except Exception:
+        pass
+    if need_remove:
+        try:
+            geoip_path.unlink()
+        except Exception:
+            pass
+
+
+def start_core() -> dict:
+    global core_proc, core_log_handle, core_start_ts
+    with core_lock:
+        if core_proc is not None and core_proc.poll() is None and is_api_online():
+            return {"ok": True, "message": "内核已在运行"}
+        if not CORE_EXE.exists():
+            return {"ok": False, "error": f"未找到内核文件：{CORE_EXE}"}
+        if not CONFIG_FILE.exists():
+            return {"ok": False, "error": f"未找到配置文件：{CONFIG_FILE}"}
+        kill_stale_mihomo()
+        cleanup_bad_geoip()
+        try:
+            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            if core_log_handle:
+                try:
+                    core_log_handle.close()
+                except Exception:
+                    pass
+            core_log_handle = open(LOG_FILE, "w", encoding="utf-8", errors="replace")
+            creationflags = subprocess.CREATE_NO_WINDOW if _is_windows() else 0
+            cmd = [
+                str(CORE_EXE),
+                "-d",
+                str(CONFIG_DIR),
+                "-f",
+                str(CONFIG_FILE),
+                "-ext-ctl",
+                f"{MIHOMO_HOST}:{MIHOMO_PORT}",
+            ]
+            if MIHOMO_SECRET:
+                cmd.extend(["-secret", MIHOMO_SECRET])
+            core_proc = subprocess.Popen(
+                cmd,
+                stdout=core_log_handle,
+                stderr=subprocess.STDOUT,
+                creationflags=creationflags,
+            )
+            for _ in range(40):
+                if core_proc.poll() is not None:
+                    return {"ok": False, "error": "内核启动失败，请点击「工具 → 运行日志」查看原因"}
+                if is_api_online():
+                    core_start_ts = time.time()
+                    return {"ok": True, "pid": core_proc.pid}
+                time.sleep(0.25)
+            return {"ok": True, "pid": core_proc.pid, "warning": "内核仍在初始化，请稍候刷新。"}
+        except Exception as e:
+            return {"ok": False, "error": f"启动内核异常：{e}"}
+
+
+def stop_core() -> dict:
+    global core_proc, core_log_handle, core_start_ts
+    try:
+        if is_api_online():
+            mihomo_request("PATCH", "/configs", {"tun": {"enable": False}}, timeout=1.5)
+            time.sleep(0.25)
+    except Exception:
+        pass
+    with core_lock:
+        if core_proc is not None and core_proc.poll() is None:
+            try:
+                core_proc.terminate()
+                core_proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                core_proc.kill()
+        core_proc = None
+        core_start_ts = None
+        if core_log_handle:
+            try:
+                core_log_handle.close()
+            except Exception:
+                pass
+            core_log_handle = None
+    try:
+        kill_stale_mihomo()
+    except Exception:
+        pass
+    try:
+        prefs = load_prefs()
+        if prefs.get("tun_enabled") or prefs.get("pending_tun_on"):
+            prefs["tun_enabled"] = False
+            prefs["pending_tun_on"] = False
+            save_prefs(prefs)
+    except Exception:
+        pass
+    return {"ok": True}
+
+
+# ---------------- 招牌功能：场景模式 ----------------
+def apply_scene(scene: str) -> dict:
+    if not is_api_online():
+        return {"ok": False, "error": "请先点击电源按钮启动内核"}
+    try:
+        data = mihomo_request("GET", "/proxies", timeout=3)
+        proxies = data.get("proxies", {})
+        groups = [
+            (n, info)
+            for n, info in proxies.items()
+            if info.get("type") == "Selector" and n != "GLOBAL"
+        ]
+        if not groups:
+            return {"ok": False, "error": "当前配置没有可切换的策略组"}
+        gname, ginfo = groups[0]
+        candidates = ginfo.get("all") or []
+        chosen = None
+        desc = ""
+
+        if scene == "daily":
+            mihomo_request("PATCH", "/configs", {"mode": "rule"}, timeout=3)
+            lk = enforce_pinned_hk_node(force_hk=False)
+            chosen = lk.get("node")
+            desc = f"已切至「日常冲浪」：规则分流 + 锁定稳定节点 {chosen or ''}"
+        elif scene == "work":
+            mihomo_request("PATCH", "/configs", {"mode": "rule"}, timeout=3)
+            preferred = [c for c in candidates if any(k in c for k in ("新加坡", "SG", "日本", "JP"))]
+            if preferred:
+                best_d = 99999
+                for n in preferred[:6]:
+                    try:
+                        r = mihomo_request(
+                            "GET",
+                            f"/proxies/{urllib.parse.quote(n, safe='')}/delay?timeout=2500&url={urllib.parse.quote(DELAY_TEST_URL, safe='')}",
+                            timeout=3,
+                        )
+                        d = int(r.get("delay") or 0)
+                        if 0 < d < best_d:
+                            best_d = d
+                            chosen = n
+                    except Exception:
+                        pass
+                if not chosen:
+                    chosen = preferred[0]
+            else:
+                chosen = candidates[0] if candidates else None
+            desc = f"已切至「AI / 办公专线」：已锁定低波动节点 {chosen or ''}"
+        elif scene == "saver":
+            mihomo_request("PATCH", "/configs", {"mode": "direct"}, timeout=3)
+            desc = "已切至「极简省流」：全部直连不消耗代理流量"
+        else:
+            return {"ok": False, "error": "未知场景"}
+
+        if chosen and scene != "saver":
+            mihomo_request("PUT", f"/proxies/{urllib.parse.quote(gname, safe='')}", {"name": chosen}, timeout=3)
+        with stats_lock:
+            live_state["scene"] = scene
+        return {"ok": True, "scene": scene, "node": chosen, "message": desc}
+    except Exception as e:
+        return {"ok": False, "error": f"切换场景失败：{e}"}
+
+
+# ---------------- 招牌功能：一键体检与自愈 ----------------
+def run_doctor(auto_fix: bool = True) -> dict:
+    items = []
+    if CORE_EXE.exists():
+        items.append({"name": "内核文件", "status": "ok", "detail": "core/mihomo.exe 就绪"})
+    else:
+        items.append({"name": "内核文件", "status": "err", "detail": "缺少 core/mihomo.exe"})
+
+    if CONFIG_FILE.exists():
+        txt = CONFIG_FILE.read_text(encoding="utf-8", errors="replace")
+        has_active_geoip = bool(re.search(r"^\s*-\s*['\"]?GEOIP,", txt, flags=re.M))
+        geoip_exists = (CONFIG_DIR / "geoip.metadb").exists()
+        if has_active_geoip and not geoip_exists:
+            if auto_fix:
+                txt = re.sub(r"^(\s*-\s*['\"]?GEOIP,)", r"# \1", txt, flags=re.M)
+                txt = txt.replace("geoip: true", "geoip: false")
+                CONFIG_FILE.write_text(txt, encoding="utf-8")
+                items.append({"name": "GeoIP 规则兼容", "status": "fixed", "detail": "检测到缺失 geoip.metadb，已自动注释 GEOIP 规则避免闪退"})
+            else:
+                items.append({"name": "GeoIP 规则兼容", "status": "warn", "detail": "存在 GEOIP 规则但本地无 geoip.metadb"})
+        else:
+            items.append({"name": "配置文件", "status": "ok", "detail": "config.yaml 结构正常"})
+    else:
+        items.append({"name": "配置文件", "status": "err", "detail": "缺少 config.yaml"})
+
+    api_ok = is_api_online()
+    if api_ok:
+        items.append({"name": "控制接口 (9090)", "status": "ok", "detail": "API 响应正常"})
+    elif auto_fix and CORE_EXE.exists() and CONFIG_FILE.exists():
+        r = start_core()
+        if r.get("ok") and is_api_online():
+            api_ok = True
+            items.append({"name": "控制接口 (9090)", "status": "fixed", "detail": "已自动清理残留进程并重启内核"})
+        else:
+            items.append({"name": "控制接口 (9090)", "status": "err", "detail": r.get("error", "无法连接控制端口")})
+    else:
+        items.append({"name": "控制接口 (9090)", "status": "warn", "detail": "内核未运行"})
+
+    sp = get_sysproxy_status()
+    if sp.get("enabled") and not api_ok:
+        if auto_fix:
+            set_sysproxy(False)
+            items.append({"name": "系统代理安全", "status": "fixed", "detail": "内核离线但系统代理残留，已自动关闭防止断网"})
+        else:
+            items.append({"name": "系统代理安全", "status": "warn", "detail": "内核离线但系统代理仍开启"})
+    elif sp.get("enabled") and api_ok:
+        items.append({"name": "系统代理", "status": "ok", "detail": f"已指向 {sp.get('server') or PROXY_ADDR}"})
+    else:
+        items.append({"name": "系统代理", "status": "warn", "detail": "当前未开启系统代理"})
+
+    best_node = None
+    best_ms = 99999
+    if api_ok:
+        try:
+            data = mihomo_request("GET", "/proxies", timeout=3)
+            proxies = data.get("proxies", {})
+            groups = [(n, info) for n, info in proxies.items() if info.get("type") == "Selector" and n != "GLOBAL"]
+            if groups:
+                gname, ginfo = groups[0]
+                cur_node = ginfo.get("now", "")
+                check_list = [c for c in (ginfo.get("all") or []) if proxies.get(c, {}).get("type") not in ("Selector", "URLTest", "Fallback", "LoadBalance")][:8]
+                from concurrent.futures import ThreadPoolExecutor
+                def _probe(n):
+                    try:
+                        r = mihomo_request(
+                            "GET",
+                            f"/proxies/{urllib.parse.quote(n, safe='')}/delay?timeout=2500&url={urllib.parse.quote(DELAY_TEST_URL, safe='')}",
+                            timeout=3,
+                        )
+                        return n, int(r.get("delay") or 0)
+                    except Exception:
+                        return n, 0
+                with ThreadPoolExecutor(max_workers=min(8, max(1, len(check_list)))) as ex:
+                    for n, d in ex.map(_probe, check_list):
+                        if 0 < d < best_ms:
+                            best_ms = d
+                            best_node = n
+                pinned = load_prefs().get("pinned_node", "")
+                if best_node:
+                    if pinned and cur_node == pinned:
+                        items.append({"name": "节点连通性（IP保护）", "status": "ok", "detail": f"已锁定 {cur_node}，未自动切换以防 IP 变动（参考最快：{best_node} {best_ms} ms）"})
+                    else:
+                        items.append({"name": "节点连通性（IP保护）", "status": "ok", "detail": f"当前使用 {cur_node}，未自动切换以防 IP 变动（参考最快：{best_node} {best_ms} ms）"})
+                else:
+                    items.append({"name": "节点连通性", "status": "warn", "detail": "抽检节点均超时，请检查订阅或本地网络"})
+        except Exception as e:
+            items.append({"name": "节点连通性", "status": "warn", "detail": f"测速跳过：{e}"})
+
+    score = 100
+    for it in items:
+        if it["status"] == "err":
+            score -= 30
+        elif it["status"] == "warn":
+            score -= 10
+    return {"ok": True, "score": max(0, score), "items": items, "best_node": best_node}
+
+
+# ---------------- 订阅解析 ----------------
+def _mask_url(url: str) -> str:
+    if not url:
+        return ""
+    return re.sub(r"(token|key|pass|auth|uuid)=[^&]+", r"\1=***", url, flags=re.I)
+
+
+def _parse_userinfo(header_val: str) -> dict:
+    info = {}
+    if not header_val:
+        return info
+    for part in header_val.split(";"):
+        part = part.strip()
+        if "=" in part:
+            k, v = part.split("=", 1)
+            try:
+                info[k.strip().lower()] = int(v.strip())
+            except ValueError:
+                pass
+    return info
+
+
+def get_profile_info() -> dict:
+    meta = _load_json(META_FILE, {})
+    if not CONFIG_FILE.exists():
+        return {"ok": True, "exists": False, "meta": meta}
+
+    text = CONFIG_FILE.read_text(encoding="utf-8", errors="replace")
+    stat = CONFIG_FILE.stat()
+    proxy_count = group_count = rule_count = 0
+    group_names = []
+    section = ""
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.startswith("#"):
+            continue
+        if not line.startswith((" ", "\t")):
+            if s.startswith("proxies:"):
+                section = "proxies"
+            elif s.startswith("proxy-groups:"):
+                section = "groups"
+            elif s.startswith("rules:"):
+                section = "rules"
+            else:
+                section = ""
+            continue
+        if s.startswith("- "):
+            if section == "proxies":
+                proxy_count += 1
+            elif section == "groups":
+                group_count += 1
+                m = re.search(r"name:\s*['\"]?([^,'\"\n]+)", s)
+                if m:
+                    group_names.append(m.group(1).strip())
+            elif section == "rules":
+                rule_count += 1
+
+    return {
+        "ok": True,
+        "exists": True,
+        "file_size": stat.st_size,
+        "updated_at": datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
+        "proxy_count": proxy_count,
+        "group_count": group_count,
+        "group_names": group_names,
+        "rule_count": rule_count,
+        "name": meta.get("name") or (group_names[0] if group_names else "本地配置"),
+        "source_url_masked": meta.get("source_url_masked", ""),
+        "has_source_url": bool(meta.get("source_url")),
+        "userinfo": meta.get("userinfo", {}),
+    }
+
+
+def download_subscription(sub_url: str) -> dict:
+    sub_url = sub_url.strip()
+    if not (sub_url.startswith("http") and "://" in sub_url):
+        return {"ok": False, "error": "请输入有效的订阅链接"}
+    try:
+        req = urllib.request.Request(sub_url, headers={"User-Agent": "clash.meta/mihomo"})
+        with DIRECT_OPENER.open(req, timeout=20) as resp:
+            content = resp.read().decode("utf-8", errors="replace")
+            userinfo_raw = resp.headers.get("Subscription-Userinfo", "")
+            disp = resp.headers.get("Content-Disposition", "")
+        if "proxies:" not in content and "proxy-groups:" not in content:
+            return {"ok": False, "error": "下载内容不像有效的 Clash/Mihomo YAML 配置"}
+
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        has_geoip = any(
+            (CONFIG_DIR / fn).exists()
+            for fn in ("geoip.metadb", "geoip.dat", "GeoIP.dat", "Country.mmdb")
+        )
+        if not has_geoip:
+            content = re.sub(r"^(\s*-\s*['\"]?GEOIP,)", r"# \1", content, flags=re.M)
+            content = content.replace("geoip: true", "geoip: false")
+        if "external-controller:" not in content:
+            content = f"external-controller: '{MIHOMO_HOST}:{MIHOMO_PORT}'\n{content}"
+        if "mixed-port:" not in content:
+            content = f"mixed-port: 7890\n{content}"
+
+        tmp_cfg = CONFIG_DIR / "config.yaml.tmp"
+        tmp_cfg.write_text(content, encoding="utf-8")
+        ok, err_msg = validate_config_file(tmp_cfg)
+        if not ok:
+            try:
+                tmp_cfg.unlink()
+            except Exception:
+                pass
+            return {"ok": False, "error": f"订阅配置校验未通过，已保留原配置：{err_msg}"}
+        os.replace(tmp_cfg, CONFIG_FILE)
+
+        rule_res = apply_custom_rules_to_yaml()
+        if not rule_res.get("ok"):
+            return {"ok": False, "error": rule_res.get("error", "合并自定义规则失败")}
+
+        sub_name = ""
+        m = re.search(r"filename\*?=([^;]+)", disp, flags=re.I)
+        if m:
+            sub_name = urllib.parse.unquote(m.group(1).strip().strip('"').replace("UTF-8''", ""))
+            sub_name = sub_name.replace(".yaml", "").replace(".yml", "")
+
+        _save_json(
+            META_FILE,
+            {
+                "name": sub_name,
+                "source_url": sub_url,
+                "source_url_masked": _mask_url(sub_url),
+                "userinfo": _parse_userinfo(userinfo_raw),
+                "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            },
+        )
+        return {"ok": True, "reloaded": bool(rule_res.get("reloaded")), "size": len(content), "profile": get_profile_info()}
+    except Exception as e:
+        return {"ok": False, "error": f"订阅下载失败：{e}"}
+
+
+def _focus_existing_window() -> bool:
+    if not _is_windows():
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        matched = []
+        EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+        def _enum(hwnd, _lparam):
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buf, length + 1)
+            title = buf.value.strip()
+            if title == APP_NAME or title == "轻舟" or title == "轻舟 QingZhou":
+                matched.append(hwnd)
+                return False
+            return True
+
+        user32.EnumWindows(EnumWindowsProc(_enum), 0)
+        if not matched:
+            return False
+        hwnd = matched[0]
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        else:
+            user32.ShowWindow(hwnd, 5)  # SW_SHOW
+        # 绕过 Windows 前台窗口限制，确保窗口真正置顶
+        user32.keybd_event(0x12, 0, 0, 0)
+        user32.keybd_event(0x12, 0, 2, 0)
+        user32.SetForegroundWindow(hwnd)
+        return True
+    except Exception:
+        return False
+
+
+def open_desktop_window(url: str):
+    if _focus_existing_window():
+        return
+    if _is_windows():
+        candidates = [
+            shutil.which("msedge"),
+            shutil.which("chrome"),
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        ]
+        for exe in candidates:
+            if exe and os.path.exists(exe):
+                try:
+                    subprocess.Popen(
+                        [exe, f"--app={url}", "--window-size=1120,750"],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        creationflags=subprocess.CREATE_NO_WINDOW,
+                    )
+                    return
+                except Exception:
+                    continue
+    webbrowser.open(url)
+
+
+def shutdown_all():
+    _save_traffic_stats()
+    set_sysproxy(False)
+    stop_core()
+    if server_ref:
+        threading.Thread(target=server_ref.shutdown, daemon=True).start()
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        return
+
+    def _send_json(self, payload: dict, status: int = 200):
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _read_json(self) -> dict:
+        length = int(self.headers.get("Content-Length", "0"))
+        if length <= 0:
+            return {}
+        raw = self.rfile.read(length).decode("utf-8")
+        return json.loads(raw) if raw else {}
+
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+
+        if path == "/favicon.ico" or path == "/api/icon":
+            try:
+                ico = ensure_xidu_icon().read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/x-icon")
+                self.send_header("Content-Length", str(len(ico)))
+                self.end_headers()
+                self.wfile.write(ico)
+            except Exception:
+                self.send_response(404)
+                self.end_headers()
+            return
+
+        if path == "/api/mascot":
+            for fname, ctype in (
+                ("mascot.png", "image/png"),
+                ("mascot.webp", "image/webp"),
+                ("mascot.jpg", "image/jpeg"),
+                ("mascot.svg", "image/svg+xml"),
+            ):
+                p = RES_DIR / "ui" / fname
+                if p.exists():
+                    data = p.read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+            self.send_response(404)
+            self.end_headers()
+            return
+
+        if path == "/api/bg/info":
+            has_custom = any((CONFIG_DIR / f"custom_bg.{ext}").exists() for ext in ("png", "webp", "jpg"))
+            self._send_json({"ok": True, "custom": has_custom})
+            return
+
+        if path == "/api/bg":
+            search_targets = [
+                (CONFIG_DIR / "custom_bg.png", "image/png"),
+                (CONFIG_DIR / "custom_bg.webp", "image/webp"),
+                (CONFIG_DIR / "custom_bg.jpg", "image/jpeg"),
+                (RES_DIR / "ui" / "bg.png", "image/png"),
+                (RES_DIR / "ui" / "bg.webp", "image/webp"),
+                (RES_DIR / "ui" / "bg.jpg", "image/jpeg"),
+            ]
+            for p, ctype in search_targets:
+                if p.exists():
+                    data = p.read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    self.wfile.write(data)
+                    return
+            self.send_response(404)
+            self.end_headers()
+            return
+
+        if path == "/api/settings":
+            self._send_json(get_settings_info())
+            return
+
+        if path == "/api/check-update":
+            self._send_json(check_for_update())
+            return
+
+        if path == "/" or path == "/index.html":
+            if not UI_FILE.exists():
+                self._send_json({"error": "ui/index.html 不存在"}, 404)
+                return
+            html = UI_FILE.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(html)))
+            self.end_headers()
+            self.wfile.write(html)
+            return
+
+        if path == "/api/status":
+            mode = "rule"
+            allow_lan = False
+            tun_enabled = False
+            api_online = False
+            try:
+                cfg = mihomo_request("GET", "/configs", timeout=1.2)
+                mode = cfg.get("mode", "rule")
+                allow_lan = bool(cfg.get("allow-lan", False))
+                tun_cfg = cfg.get("tun") or {}
+                tun_enabled = bool(tun_cfg.get("enable", False))
+                api_online = True
+            except Exception:
+                pass
+            with stats_lock:
+                spd = {
+                    "up": live_state["up"],
+                    "down": live_state["down"],
+                    "peak_up": live_state["peak_up"],
+                    "peak_down": live_state["peak_down"],
+                    "active": live_state["active"],
+                }
+                scene = live_state["scene"]
+                total_up = traffic_stats["total_up"]
+                total_down = traffic_stats["total_down"]
+                total_reqs = traffic_stats["total_reqs"]
+                host_count = len(traffic_stats["by_host"])
+            global core_start_ts
+            if api_online and core_start_ts is None:
+                core_start_ts = time.time()
+            uptime = int(time.time() - core_start_ts) if (api_online and core_start_ts) else 0
+            self._send_json(
+                {
+                    "app": APP_NAME,
+                    "version": APP_VERSION,
+                    "core_running": is_core_running() or api_online,
+                    "core_exists": CORE_EXE.exists(),
+                    "config_exists": CONFIG_FILE.exists(),
+                    "api_online": api_online,
+                    "mode": mode,
+                    "scene": scene,
+                    "allow_lan": allow_lan,
+                    "tun_enabled": tun_enabled,
+                    "is_admin": is_admin(),
+                    "proxy_addr": PROXY_ADDR,
+                    "lan_ip": get_lan_ip(),
+                    "uptime_sec": uptime,
+                    "sysproxy": get_sysproxy_status(),
+                    "speed": spd,
+                    "total_up": total_up,
+                    "total_down": total_down,
+                    "total_reqs": total_reqs,
+                    "host_count": host_count,
+                    "rule_count_custom": len(load_custom_rules()),
+                }
+            )
+            return
+
+        if path == "/api/memory":
+            self._send_json(get_memory_info())
+            return
+
+        if path == "/api/profile":
+            self._send_json(get_profile_info())
+            return
+
+        if path == "/api/rules":
+            self._send_json({"ok": True, "rules": load_custom_rules()})
+            return
+
+        if path == "/api/traffic":
+            qs = urllib.parse.parse_qs(parsed.query)
+            period = (qs.get("period") or ["day"])[0]
+            with stats_lock:
+                hosts = sorted(
+                    [{"host": k, **v, "total": v["up"] + v["down"]} for k, v in traffic_stats["by_host"].items()],
+                    key=lambda x: x["total"],
+                    reverse=True,
+                )[:20]
+                nodes = sorted(
+                    [{"node": k, **v, "total": v["up"] + v["down"]} for k, v in traffic_stats["by_node"].items()],
+                    key=lambda x: x["total"],
+                    reverse=True,
+                )[:10]
+                apps = sorted(
+                    [{"app": k, **v, "total": v["up"] + v["down"]} for k, v in traffic_stats["by_app"].items()],
+                    key=lambda x: x["total"],
+                    reverse=True,
+                )[:10]
+                routes = [
+                    {"route": k, "up": v["up"], "down": v["down"], "total": v["up"] + v["down"]}
+                    for k, v in traffic_stats["by_route"].items()
+                ]
+                now_dt = datetime.now()
+                today = now_dt.strftime("%Y-%m-%d")
+                bars = []
+                if period == "day":
+                    for h in range(24):
+                        key = f"{today} {h:02d}"
+                        v = traffic_stats["hourly"].get(key, {"up": 0, "down": 0})
+                        bars.append({"label": f"{h}", "up": v["up"], "down": v["down"]})
+                elif period == "week":
+                    for i in range(6, -1, -1):
+                        d = (now_dt - timedelta(days=i)).strftime("%Y-%m-%d")
+                        v = traffic_stats["daily"].get(d, {"up": 0, "down": 0})
+                        bars.append({"label": d[5:], "up": v["up"], "down": v["down"]})
+                else:
+                    for i in range(29, -1, -1):
+                        d = (now_dt - timedelta(days=i)).strftime("%Y-%m-%d")
+                        v = traffic_stats["daily"].get(d, {"up": 0, "down": 0})
+                        bars.append({"label": d[8:], "up": v["up"], "down": v["down"]})
+
+                self._send_json(
+                    {
+                        "ok": True,
+                        "period": period,
+                        "total_up": traffic_stats["total_up"],
+                        "total_down": traffic_stats["total_down"],
+                        "total_reqs": traffic_stats["total_reqs"],
+                        "active": live_state["active"],
+                        "host_count": len(traffic_stats["by_host"]),
+                        "hosts": hosts,
+                        "nodes": nodes,
+                        "apps": apps,
+                        "routes": routes,
+                        "bars": bars,
+                        "conns": live_state["conns"],
+                        "recent_reqs": traffic_stats["recent_reqs"][:40],
+                    }
+                )
+            return
+
+        if path == "/api/proxies":
+            if not is_api_online():
+                self._send_json({"ok": False, "error": "请先启动连接"}, 503)
+                return
+            try:
+                data = mihomo_request("GET", "/proxies", timeout=3)
+                proxies = data.get("proxies", {})
+                groups, types, delays = [], {}, {}
+                for name, info in proxies.items():
+                    types[name] = info.get("type", "")
+                    hist = info.get("history") or []
+                    if hist:
+                        delays[name] = hist[-1].get("delay", 0)
+                    if info.get("type") in ("Selector", "URLTest", "Fallback", "LoadBalance") and name != "GLOBAL":
+                        groups.append({"name": name, "type": info.get("type"), "now": info.get("now", ""), "all": info.get("all", [])})
+                self._send_json({"ok": True, "groups": groups, "delays": delays, "types": types})
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 502)
+            return
+
+        if path == "/api/logs":
+            self._send_json({"ok": True, "logs": read_logs(160)})
+            return
+
+        if path.startswith("/api/delay/"):
+            node = path[len("/api/delay/") :]
+            try:
+                res = mihomo_request(
+                    "GET",
+                    f"/proxies/{node}/delay?timeout=5000&url={urllib.parse.quote(DELAY_TEST_URL, safe='')}",
+                    timeout=6,
+                )
+                self._send_json({"ok": True, "delay": res.get("delay", 0)})
+            except Exception as e:
+                self._send_json({"ok": False, "delay": 0, "error": str(e)}, 200)
+            return
+
+        self._send_json({"error": "Not found"}, 404)
+
+    def do_POST(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path == "/api/connect":
+            set_sysproxy(False)
+            r = start_core()
+            if not r.get("ok"):
+                self._send_json(r)
+                return
+            locked = enforce_pinned_hk_node(force_hk=False)
+            p = set_sysproxy(True)
+            self._send_json({"ok": p.get("ok", True), "core": r, "sysproxy": p, "locked": locked})
+            return
+        if path == "/api/disconnect":
+            set_sysproxy(False)
+            stop_core()
+            self._send_json({"ok": True, "tun_enabled": False})
+            return
+        if path == "/api/scene":
+            body = self._read_json()
+            self._send_json(apply_scene(body.get("scene", "daily")))
+            return
+        if path == "/api/doctor":
+            body = self._read_json()
+            self._send_json(run_doctor(bool(body.get("auto_fix", True))))
+            return
+        if path == "/api/rules":
+            body = self._read_json()
+            self._send_json(upsert_custom_rule(body.get("domain", ""), body.get("action", "DIRECT")))
+            return
+        if path == "/api/rules/delete":
+            body = self._read_json()
+            self._send_json(delete_custom_rule(body.get("domain", "")))
+            return
+        if path == "/api/sysproxy":
+            body = self._read_json()
+            self._send_json(set_sysproxy(bool(body.get("enable", False))))
+            return
+        if path == "/api/tun":
+            body = self._read_json()
+            self._send_json(set_tun(bool(body.get("enable", False))))
+            return
+        if path == "/api/relaunch-admin":
+            body = self._read_json()
+            self._send_json(relaunch_as_admin(bool(body.get("enable_tun", False))))
+            return
+        if path == "/api/allow-lan":
+            body = self._read_json()
+            val = bool(body.get("enable", False))
+            try:
+                mihomo_request("PATCH", "/configs", {"allow-lan": val}, timeout=3)
+                self._send_json({"ok": True, "allow_lan": val})
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 502)
+            return
+        if path == "/api/subscription":
+            body = self._read_json()
+            self._send_json(download_subscription(body.get("url", "")))
+            return
+        if path == "/api/subscription/refresh":
+            meta = _load_json(META_FILE, {})
+            saved_url = meta.get("source_url", "")
+            if not saved_url:
+                self._send_json({"ok": False, "error": "尚未保存订阅链接，请先粘贴导入一次"})
+                return
+            self._send_json(download_subscription(saved_url))
+            return
+        if path == "/api/bg":
+            import base64
+            body = self._read_json()
+            raw = str(body.get("data") or "")
+            if "," in raw and raw.startswith("data:"):
+                raw = raw.split(",", 1)[1]
+            fname = str(body.get("filename") or "").lower()
+            ext = "jpg"
+            if fname.endswith(".png"):
+                ext = "png"
+            elif fname.endswith(".webp"):
+                ext = "webp"
+            elif fname.endswith(".jpg") or fname.endswith(".jpeg"):
+                ext = "jpg"
+            if not raw:
+                self._send_json({"ok": False, "error": "图片数据为空"}, 400)
+                return
+            try:
+                img_bytes = base64.b64decode(raw)
+            except Exception:
+                self._send_json({"ok": False, "error": "图片解析失败"}, 400)
+                return
+            if len(img_bytes) > 15 * 1024 * 1024:
+                self._send_json({"ok": False, "error": "图片太大，请选择 15 MB 以内的图片"}, 400)
+                return
+            try:
+                CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+                for old_ext in ("png", "webp", "jpg"):
+                    old_p = CONFIG_DIR / f"custom_bg.{old_ext}"
+                    if old_p.exists():
+                        old_p.unlink()
+                (CONFIG_DIR / f"custom_bg.{ext}").write_bytes(img_bytes)
+                self._send_json({"ok": True, "custom": True})
+            except Exception as e:
+                self._send_json({"ok": False, "error": f"保存背景图失败：{e}"}, 500)
+            return
+        if path == "/api/bg/reset":
+            for old_ext in ("png", "webp", "jpg"):
+                old_p = CONFIG_DIR / f"custom_bg.{old_ext}"
+                try:
+                    if old_p.exists():
+                        old_p.unlink()
+                except Exception:
+                    pass
+            self._send_json({"ok": True, "custom": False})
+            return
+        if path == "/api/settings/autostart":
+            body = self._read_json()
+            self._send_json(set_autostart(bool(body.get("enable", False))))
+            return
+        if path == "/api/settings/autoconnect":
+            body = self._read_json()
+            prefs = load_prefs()
+            prefs["auto_connect"] = bool(body.get("enable", False))
+            save_prefs(prefs)
+            self._send_json({"ok": True, "auto_connect": prefs["auto_connect"]})
+            return
+        if path == "/api/settings/install-shortcuts":
+            self._send_json(create_shortcuts())
+            return
+        if path == "/api/settings/remove-shortcuts":
+            self._send_json(remove_shortcuts())
+            return
+        if path == "/api/open-dir":
+            target = os.path.normpath(str(CONFIG_DIR.resolve()))
+            try:
+                CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+                if _is_windows():
+                    try:
+                        ctypes.windll.user32.AllowSetForegroundWindow(-1)
+                    except Exception:
+                        pass
+                    cfg_file = CONFIG_DIR / "config.yaml"
+                    args = f'/select,"{os.path.normpath(str(cfg_file.resolve()))}"' if cfg_file.exists() else f'"{target}"'
+                    rc = ctypes.windll.shell32.ShellExecuteW(None, "open", "explorer.exe", args, None, 1)
+                    if rc <= 32:
+                        subprocess.Popen(["explorer.exe", target])
+                self._send_json({"ok": True, "path": target})
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e), "path": target})
+            return
+        if path == "/api/traffic/reset":
+            with stats_lock:
+                traffic_stats["total_up"] = 0
+                traffic_stats["total_down"] = 0
+                traffic_stats["total_reqs"] = 0
+                traffic_stats["by_host"] = {}
+                traffic_stats["by_node"] = {}
+                traffic_stats["by_app"] = {}
+                traffic_stats["by_route"] = {}
+                traffic_stats["hourly"] = {}
+                traffic_stats["daily"] = {}
+                traffic_stats["recent_reqs"] = []
+                seen_conns.clear()
+                _save_traffic_stats()
+            self._send_json({"ok": True})
+            return
+        if path == "/api/quit":
+            self._send_json({"ok": True})
+            threading.Timer(0.2, shutdown_all).start()
+            return
+        self._send_json({"error": "Not found"}, 404)
+
+    def do_PUT(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path.startswith("/api/proxies/"):
+            group = path[len("/api/proxies/") :]
+            body = self._read_json()
+            node_name = body.get("name", "")
+            try:
+                mihomo_request("PUT", f"/proxies/{group}", {"name": node_name}, timeout=3)
+                decoded_group = urllib.parse.unquote(group)
+                if decoded_group == _get_primary_group_name() and node_name not in ("自动选择", "故障转移"):
+                    prefs = load_prefs()
+                    prefs["pinned_node"] = node_name
+                    prefs["lock_ip"] = True
+                    save_prefs(prefs)
+                self._send_json({"ok": True, "pinned_node": node_name})
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 502)
+            return
+        self._send_json({"error": "Not found"}, 404)
+
+    def do_PATCH(self):
+        path = urllib.parse.urlparse(self.path).path
+        if path == "/api/mode":
+            body = self._read_json()
+            mode = body.get("mode", "rule")
+            if mode not in ("rule", "global", "direct"):
+                self._send_json({"ok": False, "error": "不支持的模式"}, 400)
+                return
+            try:
+                mihomo_request("PATCH", "/configs", {"mode": mode}, timeout=3)
+                self._send_json({"ok": True, "mode": mode})
+            except Exception as e:
+                self._send_json({"ok": False, "error": f"切换模式失败：{e}"}, 502)
+            return
+        self._send_json({"error": "Not found"}, 404)
+
+
+def _auto_connect_on_boot():
+    prefs = load_prefs()
+    pending_tun = bool(prefs.get("pending_tun_on"))
+    if pending_tun:
+        prefs["pending_tun_on"] = False
+        save_prefs(prefs)
+    if not prefs.get("auto_connect") and not pending_tun:
+        return
+    if not CORE_EXE.exists() or not CONFIG_FILE.exists():
+        return
+    set_sysproxy(False)
+    r = start_core()
+    if r.get("ok"):
+        enforce_pinned_hk_node(force_hk=False)
+        if pending_tun and is_admin():
+            set_tun(True)
+        elif prefs.get("auto_connect"):
+            set_sysproxy(True)
+
+
+def main():
+    global server_ref
+    if "--install" in sys.argv:
+        res = create_shortcuts()
+        print(json.dumps(res, ensure_ascii=False))
+        return
+    if "--uninstall" in sys.argv:
+        res = remove_shortcuts()
+        print(json.dumps(res, ensure_ascii=False))
+        return
+    url = "http://" + f"{WEB_HOST}:{WEB_PORT}"
+    # 如果后台已经在运行（比如之前只点了 X 关闭窗口），直接唤起界面，不弹任何提权确认框
+    try:
+        with socket.create_connection((WEB_HOST, WEB_PORT), timeout=0.35):
+            open_desktop_window(url)
+            return
+    except OSError:
+        pass
+    if _is_windows() and not is_admin() and not IS_FROZEN and "--no-elevate" not in sys.argv:
+        try:
+            pyw = _pythonw_exe()
+            script = str(Path(__file__).resolve())
+            extra = " ".join(f'"{a}"' for a in sys.argv[1:])
+            args = f'"{script}"' + (f" {extra}" if extra else "")
+            rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", pyw, args, str(BASE_DIR), 0)
+            if rc > 32:
+                return
+        except Exception:
+            pass
+    CORE_DIR.mkdir(parents=True, exist_ok=True)
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        ensure_xidu_icon()
+    except Exception:
+        pass
+    _load_traffic_stats()
+    try:
+        server = ThreadingHTTPServer((WEB_HOST, WEB_PORT), Handler)
+    except OSError:
+        open_desktop_window(url)
+        return
+    server_ref = server
+    threading.Thread(target=_traffic_collector_loop, daemon=True).start()
+    threading.Timer(0.6, _auto_connect_on_boot).start()
+    threading.Timer(0.4, lambda: open_desktop_window(url)).start()
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    except Exception as e:
+        try:
+            (CONFIG_DIR / "app_error.log").write_text(str(e), encoding="utf-8")
+        except Exception:
+            pass
+    finally:
+        _save_traffic_stats()
+        set_sysproxy(False)
+        stop_core()
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

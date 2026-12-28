@@ -1,0 +1,28 @@
+# Personal configuration and subscriptions (never commit)
+config/
+*.yaml
+*.yml
+!.github/workflows/*.yml
+
+# Large runtime binaries (downloaded automatically in CI)
+core/mihomo.exe
+
+# Build artifacts
+build/
+dist/
+release_artifacts/
+version_info.txt
+*.zip
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# OS / Editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

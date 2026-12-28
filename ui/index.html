@@ -1,0 +1,1312 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" href="/favicon.ico" />
+  <title>轻舟</title>
+  <style>
+    :root {
+      --card-alpha: 0.44;
+      --card-blur: 6px;
+      --bg-url: url('/api/bg');
+      --bg: #0c1316;
+      --bg-glow: radial-gradient(900px 420px at 50% -120px, rgba(45, 212, 191, 0.12), transparent 65%);
+      --card: rgba(14, 24, 32, var(--card-alpha));
+      --surface: rgba(20, 34, 44, calc(var(--card-alpha) + 0.04));
+      --hover: rgba(31, 49, 62, calc(var(--card-alpha) + 0.18));
+      --border: rgba(148, 210, 220, 0.22);
+      --text: #edf4f5;
+      --muted: #8ea6ae;
+      --accent: #2dd4bf;
+      --accent-ink: #042f2e;
+      --accent-soft: rgba(45, 212, 191, 0.16);
+      --ok: #34d399;
+      --ok-soft: rgba(52, 211, 153, 0.16);
+      --warn: #f59e0b;
+      --warn-soft: rgba(245, 158, 11, 0.16);
+      --bad: #fb7185;
+      --bad-soft: rgba(251, 113, 133, 0.16);
+      --radius: 20px;
+      --shadow: 0 12px 32px rgba(0, 0, 0, 0.26);
+    }
+    [data-theme="light"] {
+      --bg: #f4f7f8;
+      --bg-glow: radial-gradient(880px 380px at 42% -110px, rgba(13, 148, 136, 0.11), transparent 62%), radial-gradient(700px 320px at 88% -80px, rgba(56, 189, 248, 0.09), transparent 60%);
+      --card: rgba(255, 255, 255, var(--card-alpha));
+      --surface: rgba(255, 255, 255, calc(var(--card-alpha) - 0.02));
+      --hover: rgba(255, 255, 255, calc(var(--card-alpha) + 0.16));
+      --border: rgba(255, 255, 255, 0.55);
+      --text: #0f1f24;
+      --muted: #4c626a;
+      --accent: #0d9488;
+      --accent-ink: #ffffff;
+      --accent-soft: rgba(13, 148, 136, 0.13);
+      --ok: #059669;
+      --ok-soft: rgba(5, 150, 105, 0.13);
+      --warn: #d97706;
+      --warn-soft: rgba(217, 119, 6, 0.13);
+      --bad: #e11d48;
+      --bad-soft: rgba(225, 29, 72, 0.12);
+      --shadow: 0 10px 30px rgba(15, 31, 36, 0.08), 0 1px 2px rgba(15, 31, 36, 0.05);
+    }
+    * { box-sizing: border-box; }
+    html { background: var(--bg); }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+      background: transparent;
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+      position: relative;
+    }
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      background: var(--bg-url) center 20% / cover no-repeat;
+      pointer-events: none;
+    }
+    body::after {
+      content: "";
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      background: linear-gradient(180deg, rgba(12, 19, 28, 0.12), rgba(12, 19, 28, 0.24));
+      pointer-events: none;
+    }
+    [data-theme="light"] body::after {
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.14));
+    }
+
+    .app-shell {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      min-height: 100vh;
+    }
+    .sidebar {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      width: 216px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 18px;
+      padding: 20px 14px 16px;
+      background: var(--card);
+      backdrop-filter: blur(var(--card-blur));
+      -webkit-backdrop-filter: blur(var(--card-blur));
+      border-right: 1px solid var(--border);
+      z-index: 40;
+    }
+    .sidebar-top { display: flex; flex-direction: column; gap: 22px; }
+    .brand { display: flex; align-items: center; gap: 10px; padding: 0 6px; user-select: none; }
+    .brand-mark {
+      width: 36px; height: 36px; border-radius: 12px;
+      background: linear-gradient(135deg, #2dd4bf, #0d9488);
+      display: grid; place-items: center; color: #042f2e;
+      box-shadow: 0 6px 16px rgba(45, 212, 191, 0.28);
+      flex-shrink: 0;
+    }
+    .brand-text { display: flex; flex-direction: column; line-height: 1.15; }
+    .brand-text strong { font-size: 16px; letter-spacing: 0.5px; }
+    .brand-text span { font-size: 10.5px; color: var(--muted); letter-spacing: 0.6px; }
+
+    .nav-pills {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      background: transparent;
+      border: none;
+      padding: 0;
+    }
+    .nav-pill {
+      width: 100%;
+      text-align: left;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      padding: 10px 14px;
+      border-radius: 12px;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: 0.16s;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .nav-pill:hover { color: var(--text); background: var(--hover); }
+    .nav-pill.active {
+      background: var(--accent-soft);
+      border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+      color: var(--accent);
+    }
+
+    .sidebar-bottom {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+    }
+    .icon-btn {
+      flex: 1;
+      height: 34px; border-radius: 10px;
+      border: 1px solid var(--border); background: var(--surface); color: var(--text);
+      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      font-size: 12px; font-weight: 600; cursor: pointer; transition: 0.15s;
+    }
+    .icon-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+    .wrap { position: relative; z-index: 2; flex: 1; min-width: 0; max-width: 1080px; margin: 0 auto; padding: 22px 24px 36px; }
+    .page { display: none; flex-direction: column; gap: 16px; }
+    .page.active { display: flex; }
+
+    .card {
+      background: var(--card);
+      backdrop-filter: blur(var(--card-blur));
+      -webkit-backdrop-filter: blur(var(--card-blur));
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 20px 22px;
+      box-shadow: var(--shadow);
+    }
+    @media (max-width: 780px) {
+      .app-shell { flex-direction: column; }
+      .sidebar { position: sticky; width: 100%; height: auto; flex-direction: row; align-items: center; border-right: none; border-bottom: 1px solid var(--border); padding: 10px 14px; }
+      .sidebar-top { flex-direction: row; align-items: center; gap: 12px; flex: 1; min-width: 0; }
+      .nav-pills { flex-direction: row; flex-wrap: nowrap; overflow-x: auto; gap: 4px; }
+      .nav-pill { width: auto; padding: 7px 12px; white-space: nowrap; }
+      .sidebar-bottom { border-top: none; padding-top: 0; }
+      .icon-btn { flex: none; width: 34px; padding: 0; }
+      .icon-btn .btn-lbl { display: none; }
+    }
+    .bg-preview {
+      width: 100%;
+      max-width: 440px;
+      aspect-ratio: 16 / 9;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: var(--bg-url) center 20% / cover no-repeat;
+      box-shadow: var(--shadow);
+    }
+    input[type="range"].qz-slider {
+      width: 100%;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+    .card-hd { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+    .card-hd h3 { margin: 0; font-size: 15px; font-weight: 700; }
+    .muted { color: var(--muted); }
+    .sub { font-size: 12px; color: var(--muted); }
+    .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+    .hero {
+      display: grid;
+      grid-template-columns: 1.2fr auto 0.95fr;
+      gap: 18px;
+      padding: 24px 28px;
+      align-items: center;
+      position: relative;
+      overflow: hidden;
+    }
+    .hero-mascot {
+      width: 146px;
+      height: 146px;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+      animation: qzFloat 4.2s ease-in-out infinite;
+    }
+    .hero-mascot img {
+      width: 146px;
+      height: 146px;
+      object-fit: cover;
+      border-radius: 50%;
+      filter: drop-shadow(0 8px 18px rgba(13, 148, 136, 0.22));
+    }
+    @keyframes qzFloat {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(-6px); }
+    }
+    @media (max-width: 780px) {
+      .hero { grid-template-columns: 1fr; }
+      .hero-mascot { margin: 0 auto; }
+      .hero-right { align-items: stretch; }
+    }
+    .hero-left { display: flex; flex-direction: column; gap: 12px; }
+    .state-pill {
+      width: fit-content; display: inline-flex; align-items: center; gap: 8px;
+      padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 700;
+      background: var(--surface); color: var(--muted);
+    }
+    .state-pill.on { background: var(--ok-soft); color: var(--ok); }
+    .state-pill .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+    .hero-title { margin: 0; font-size: 28px; font-weight: 800; letter-spacing: -0.5px; }
+    .hero-desc { margin: 0; font-size: 13.5px; color: var(--muted); }
+    .hero-meta { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+    .hero-meta strong { color: var(--text); }
+
+    .hero-right { display: flex; flex-direction: column; align-items: flex-end; gap: 14px; }
+    .cta-connect {
+      width: 100%; max-width: 280px;
+      padding: 18px 26px; border-radius: 18px; border: 1px solid var(--border);
+      background: var(--surface); color: var(--text);
+      font-size: 16px; font-weight: 800; cursor: pointer;
+      display: flex; align-items: center; justify-content: center; gap: 12px;
+      transition: 0.2s;
+    }
+    .cta-connect:hover { border-color: var(--accent); transform: translateY(-1px); }
+    .cta-connect.on {
+      background: linear-gradient(135deg, var(--accent), #14b8a6);
+      border-color: transparent; color: var(--accent-ink);
+      box-shadow: 0 10px 28px rgba(45, 212, 191, 0.30);
+    }
+    .speed-mini { display: flex; gap: 18px; font-size: 13px; color: var(--muted); }
+    .speed-mini strong { color: var(--text); font-size: 15px; }
+
+    .scene-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+    .scene-card {
+      background: var(--card); border: 1.5px solid var(--border); border-radius: 18px;
+      padding: 16px 18px; cursor: pointer; transition: 0.16s; text-align: left;
+      color: var(--text); display: flex; flex-direction: column; gap: 6px;
+    }
+    .scene-card:hover { border-color: var(--accent); background: var(--hover); transform: translateY(-1px); }
+    .scene-card.active { border-color: var(--accent); background: var(--accent-soft); }
+    .scene-card .sc-title { font-size: 15px; font-weight: 700; display: flex; align-items: center; justify-content: space-between; }
+    .scene-card .sc-desc { font-size: 12px; color: var(--muted); line-height: 1.45; }
+
+    .doctor-box { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+    .doc-item {
+      background: var(--surface); border-radius: 13px; padding: 11px 13px;
+      border: 1px solid var(--border); display: flex; flex-direction: column; gap: 4px;
+    }
+    .doc-item .dn { font-size: 12px; font-weight: 700; display: flex; justify-content: space-between; }
+    .doc-item .dd { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+    .st-ok { color: var(--ok); }
+    .st-fixed { color: var(--accent); }
+    .st-warn { color: var(--warn); }
+    .st-err { color: var(--bad); }
+
+    .strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+    .stat-tile { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 14px 16px; }
+    .stat-tile .k { font-size: 12px; color: var(--muted); }
+    .stat-tile .v { font-size: 20px; font-weight: 800; margin-top: 5px; }
+
+    .btn {
+      border: 1px solid var(--border); background: var(--surface); color: var(--text);
+      padding: 7px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: 0.14s;
+    }
+    .btn:hover { border-color: var(--accent); color: var(--accent); }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+    .btn.primary:hover { opacity: 0.92; color: var(--accent-ink); }
+    .btn.xs { padding: 3px 9px; font-size: 11px; }
+    .btn.danger { color: var(--bad); }
+    .input {
+      padding: 8px 14px; border-radius: 999px; border: 1px solid var(--border);
+      background: var(--surface); color: var(--text); font-size: 13px; outline: none;
+    }
+    .input:focus { border-color: var(--accent); }
+
+    .tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+    .tab-pill {
+      border: 1px solid var(--border); background: var(--card); color: var(--muted);
+      padding: 7px 15px; border-radius: 999px; font-size: 13px; font-weight: 600; cursor: pointer;
+    }
+    .tab-pill.active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+    .nodes { display: grid; grid-template-columns: repeat(auto-fill, minmax(205px, 1fr)); gap: 11px; }
+    .node {
+      background: var(--card); border: 1.5px solid var(--border); border-radius: 16px;
+      padding: 14px; cursor: pointer; display: flex; flex-direction: column; gap: 12px; transition: 0.14s;
+    }
+    .node:hover { border-color: var(--accent); background: var(--hover); }
+    .node.selected { border-color: var(--accent); background: var(--accent-soft); }
+    .node-name { font-size: 13.5px; font-weight: 650; word-break: break-word; }
+    .node-bot { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; color: var(--muted); }
+    .ping { font-weight: 700; color: var(--accent); cursor: pointer; }
+    .ping-ok { color: var(--ok); }
+    .ping-warn { color: var(--warn); }
+    .ping-bad { color: var(--bad); }
+
+    .insight-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 14px; }
+    .chain { display: flex; align-items: center; gap: 6px; font-size: 12px; flex-wrap: wrap; }
+    .chip {
+      padding: 2px 8px; border-radius: 7px; background: var(--surface); color: var(--muted); font-size: 11px; font-weight: 600;
+    }
+    .chip.proxy { background: var(--accent-soft); color: var(--accent); }
+    .chip.direct { background: var(--ok-soft); color: var(--ok); }
+    .chip.reject { background: var(--bad-soft); color: var(--bad); }
+
+    table.dt { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    table.dt th { text-align: left; color: var(--muted); font-weight: 600; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+    table.dt td { padding: 9px 10px; border-bottom: 1px solid var(--border); }
+    table.dt tr:last-child td { border-bottom: none; }
+    .rank-item { display: flex; flex-direction: column; gap: 5px; margin-bottom: 11px; }
+    .rank-item:last-child { margin-bottom: 0; }
+    .rank-bar { height: 6px; border-radius: 999px; background: var(--surface); overflow: hidden; }
+    .rank-bar div { height: 100%; background: var(--accent); border-radius: 999px; }
+
+    .progress-bg { height: 7px; border-radius: 999px; background: var(--surface); overflow: hidden; margin-top: 8px; }
+    .progress-fill { height: 100%; border-radius: 999px; background: var(--accent); }
+
+    pre.logs {
+      margin: 0; padding: 14px; border-radius: 14px; background: #091012; color: #b7cfd4;
+      font-family: Consolas, monospace; font-size: 12px; line-height: 1.55; max-height: 360px; overflow: auto; white-space: pre-wrap;
+    }
+    .toast {
+      position: fixed; right: 22px; bottom: 22px;
+      background: var(--text); color: var(--bg);
+      padding: 10px 16px; border-radius: 12px; font-size: 13px; font-weight: 600;
+      opacity: 0; transform: translateY(10px); pointer-events: none; transition: 0.2s; z-index: 99;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .toast.err { background: var(--bad); color: #fff; }
+    @media (max-width: 860px) {
+      .hero, .scene-grid, .strip, .insight-grid { grid-template-columns: 1fr; }
+      .hero-right { align-items: stretch; }
+      .cta-connect { max-width: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="sidebar-top">
+        <div class="brand">
+          <div class="brand-mark">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+              <path d="M3 16c3-6 6-6 9 0s6 6 9 0"/>
+              <path d="M3 9c3-4 6-4 9 0s6 4 9 0"/>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <strong>轻舟</strong>
+            <span>智能代理客户端</span>
+          </div>
+        </div>
+
+        <nav class="nav-pills">
+          <button class="nav-pill active" data-page="home">总览</button>
+          <button class="nav-pill" data-page="nodes">节点</button>
+          <button class="nav-pill" data-page="context">流量上下文</button>
+          <button class="nav-pill" data-page="profile">订阅与规则</button>
+          <button class="nav-pill" data-page="appearance">外观设置</button>
+        </nav>
+      </div>
+
+      <div class="sidebar-bottom">
+        <button class="icon-btn" id="btnTheme" title="深色/浅色切换"><span>◐</span><span class="btn-lbl">主题</span></button>
+        <button class="icon-btn" id="btnQuit" title="安全退出（自动关闭代理与内核）" style="color:var(--bad);"><span>⏻</span><span class="btn-lbl">退出</span></button>
+      </div>
+    </aside>
+
+    <main class="wrap">
+      <section id="page-home" class="page active">
+      <div class="card hero">
+        <div class="hero-left">
+          <div id="statePill" class="state-pill"><span class="dot"></span><span id="stateText">已断开</span></div>
+          <h1 id="heroTitle" class="hero-title">准备就绪</h1>
+          <p id="heroDesc" class="hero-desc">点击右侧连接，轻舟会自动启动内核并接管系统代理。</p>
+          <div class="hero-meta">
+            <span>当前节点：<strong id="heroNode">-</strong></span>
+            <span>模式：<strong id="heroMode">规则</strong></span>
+            <span>运行时长：<strong id="heroUp">-</strong></span>
+          </div>
+        </div>
+        <div class="hero-mascot">
+          <img src="/api/mascot" alt="轻舟吉祥物少女" />
+        </div>
+        <div class="hero-right">
+          <button id="btnConnect" class="cta-connect"><span>立即连接</span></button>
+          <div class="speed-mini">
+            <span>↓ <strong id="spdDown">0 B/s</strong></span>
+            <span>↑ <strong id="spdUp">0 B/s</strong></span>
+            <span>连接 <strong id="spdActive">0</strong></span>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;">
+        <div class="card" style="padding:16px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
+          <div>
+            <div style="font-size:14.5px;font-weight:700;">系统代理</div>
+            <div id="sysProxyDesc" class="sub" style="margin-top:3px;">接管浏览器与常用桌面软件</div>
+          </div>
+          <button id="btnToggleSysProxy" class="btn">已关闭</button>
+        </div>
+        <div class="card" style="padding:16px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
+          <div>
+            <div style="font-size:14.5px;font-weight:700;">虚拟网卡 (TUN)</div>
+            <div id="tunDesc" class="sub" style="margin-top:3px;">全局接管所有软件、游戏与命令行（默认关闭）</div>
+          </div>
+          <button id="btnToggleTun" class="btn">已关闭</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="row" style="justify-content:space-between;margin:0 4px 10px;">
+          <strong style="font-size:14px;">一键场景模式</strong>
+          <div class="row">
+            <button class="btn xs" data-mode="rule">规则</button>
+            <button class="btn xs" data-mode="global">全局</button>
+            <button class="btn xs" data-mode="direct">直连</button>
+          </div>
+        </div>
+        <div class="scene-grid">
+          <button class="scene-card" data-scene="daily">
+            <div class="sc-title"><span>🌿 日常冲浪</span><span class="sub">锁定香港</span></div>
+            <div class="sc-desc">规则分流，固定锁定香港节点不自动跳 IP（除非手动切换），国内网站直接访问。</div>
+          </button>
+          <button class="scene-card" data-scene="work">
+            <div class="sc-title"><span>💼 AI / 办公专线</span><span class="sub">SG / JP</span></div>
+            <div class="sc-desc">自动实测新加坡/日本节点并锁定最快稳定线路，适合查资料与办公。</div>
+          </button>
+          <button class="scene-card" data-scene="saver">
+            <div class="sc-title"><span>🍃 极简省流</span><span class="sub">全部直连</span></div>
+            <div class="sc-desc">所有流量直接走本地宽带，不消耗任何代理套餐流量。</div>
+          </button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hd">
+          <div>
+            <h3>一键体检与自愈</h3>
+            <span class="sub">自动检测残留进程、GeoIP 异常、断网代理残留，并切换最快可用节点</span>
+          </div>
+          <div class="row">
+            <span id="docScore" class="sub" style="font-weight:700;"></span>
+            <button class="btn primary" id="btnDoctor">开始体检修复</button>
+          </div>
+        </div>
+        <div id="doctorGrid" class="doctor-box">
+          <div class="doc-item"><div class="dn"><span>等待体检</span><span class="muted">•</span></div><div class="dd">点击右上角按钮，随时检查并自动修复连接问题。</div></div>
+        </div>
+      </div>
+
+      <div class="strip">
+        <div class="stat-tile"><div class="k">累计流量</div><div id="tileTotal" class="v">0 B</div></div>
+        <div class="stat-tile"><div class="k">监控域名</div><div id="tileHosts" class="v">0</div></div>
+        <div class="stat-tile"><div class="k">自定义规则</div><div id="tileRules" class="v">0 条</div></div>
+        <div class="stat-tile"><div class="k">内存占用</div><div id="tileMem" class="v">-</div></div>
+      </div>
+    </section>
+
+    <section id="page-nodes" class="page">
+      <div class="card-hd">
+        <h2 style="margin:0;font-size:20px;">节点切换</h2>
+        <div class="row">
+          <input id="nodeSearch" class="input" type="text" placeholder="搜索地区或节点..." style="width:180px;" />
+          <button class="btn primary" id="btnTestAll">一键测速</button>
+          <button class="btn" id="btnRefreshNodes">刷新</button>
+        </div>
+      </div>
+      <div id="groupTabs" class="tabs"></div>
+      <div id="nodesGrid" class="nodes"></div>
+    </section>
+
+    <section id="page-context" class="page">
+      <div class="card-hd">
+        <div>
+          <h2 style="margin:0;font-size:20px;">流量上下文洞察</h2>
+          <span class="sub">看清每个网站「来源 → 规则 → 节点 → 流量」，点一下即可改成直连或走代理</span>
+        </div>
+        <div class="row">
+          <button class="btn" data-period="day">日</button>
+          <button class="btn" data-period="week">周</button>
+          <button class="btn" data-period="month">月</button>
+          <button class="btn danger" id="btnResetTraffic">清空统计</button>
+        </div>
+      </div>
+
+      <div class="insight-grid">
+        <div class="card">
+          <div class="card-hd"><h3>流量趋势</h3><span id="ctxTotalTxt" class="sub">0 B</span></div>
+          <svg id="barChart" width="100%" height="165" viewBox="0 0 500 165"></svg>
+        </div>
+        <div class="card">
+          <div class="card-hd"><h3>节点 & 应用占用</h3><span id="ctxRouteTxt" class="sub">-</span></div>
+          <div id="rankNodes"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hd"><h3>网站链路排行（一键改分流）</h3><span class="sub">无需手改 YAML，即时写入并热重载</span></div>
+        <div style="overflow-x:auto;">
+          <table class="dt">
+            <thead><tr><th>网站 / 域名</th><th>完整链路（应用 → 规则 → 节点）</th><th>流量</th><th>快速分流</th></tr></thead>
+            <tbody id="hostsBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="page-profile" class="page">
+      <div class="card">
+        <div class="card-hd">
+          <div>
+            <h3 id="pfName">当前配置</h3>
+            <span id="pfMeta" class="sub">-</span>
+            <div id="pfSource" class="sub" style="margin-top:4px;"></div>
+          </div>
+          <div class="row">
+            <button class="btn" id="btnRefreshSub" style="display:none;">一键刷新</button>
+            <button class="btn" id="btnOpenDir">打开配置目录</button>
+          </div>
+        </div>
+        <div id="pfQuotaWrap" style="display:none;margin-bottom:14px;">
+          <div class="row" style="justify-content:space-between;font-size:12.5px;">
+            <span id="pfQuotaText"></span>
+            <span id="pfExpireText" class="muted"></span>
+          </div>
+          <div class="progress-bg"><div id="pfQuotaBar" class="progress-fill" style="width:0%"></div></div>
+        </div>
+        <div id="pfHint" class="sub" style="display:none;margin-bottom:12px;padding:9px 12px;border-radius:10px;background:var(--surface);">当前配置直接读自本地 <code>config.yaml</code>，尚未记录订阅链接与套餐信息。在下方粘贴一次订阅链接并点「导入并更新」，以后就会自动显示已用流量、到期时间并支持一键刷新。</div>
+        <div class="row">
+          <input id="subUrl" class="input" style="flex:1;" type="text" placeholder="粘贴 Clash / Mihomo 订阅链接以更新..." />
+          <button class="btn primary" id="btnImportSub">导入并更新</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hd"><h3>我的自定义分流规则</h3><span class="sub">优先级高于订阅自带规则</span></div>
+        <div class="row" style="margin-bottom:12px;">
+          <input id="newRuleDomain" class="input" style="flex:1;" type="text" placeholder="输入域名，例如 bilibili.com" />
+          <button class="btn" id="btnAddDirect">设为直连</button>
+          <button class="btn primary" id="btnAddProxy">设为代理</button>
+        </div>
+        <div id="rulesList" class="sub">暂无自定义规则。</div>
+      </div>
+
+      <div class="card">
+        <div class="card-hd"><h3>系统与启动设置</h3><span id="setPinTxt" class="sub">IP 锁定保护</span></div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;">
+          <div class="doc-item" style="flex-direction:row;align-items:center;justify-content:space-between;gap:10px;">
+            <div><div class="dn">开机自动启动</div><div class="dd">随 Windows 登录自动打开轻舟</div></div>
+            <button class="btn xs" id="btnToggleAutoStart">关闭</button>
+          </div>
+          <div class="doc-item" style="flex-direction:row;align-items:center;justify-content:space-between;gap:10px;">
+            <div><div class="dn">启动自动连接</div><div class="dd">打开后自动连上并锁定香港节点</div></div>
+            <button class="btn xs" id="btnToggleAutoConnect">关闭</button>
+          </div>
+          <div class="doc-item" style="flex-direction:row;align-items:center;justify-content:space-between;gap:10px;">
+            <div><div class="dn">局域网共享代理</div><div class="dd" id="lanAddrTxt">允许手机/平板连入 7890</div></div>
+            <button class="btn xs" id="btnToggleLan">关闭</button>
+          </div>
+          <div class="doc-item" style="flex-direction:row;align-items:center;justify-content:space-between;gap:10px;">
+            <div><div class="dn">桌面与开始菜单图标</div><div class="dd" id="shortcutTxt">生成专属青玉波纹快捷方式</div></div>
+            <button class="btn xs primary" id="btnInstallShortcuts">创建图标</button>
+          </div>
+          <div class="doc-item" style="flex-direction:column;align-items:stretch;gap:10px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+              <div><div class="dn">版本与更新</div><div class="dd" id="updateStatusTxt">点击检查是否有新版本可用</div></div>
+              <button class="btn xs primary" id="btnCheckUpdate" type="button">检查更新</button>
+            </div>
+            <div id="updateResultBox" style="display:none;padding:10px 12px;border-radius:12px;background:var(--surface);border:1px solid var(--border);font-size:12.5px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+                <strong id="updateTitleTxt" style="font-size:13px;"></strong>
+                <span id="updateForceTag" style="display:none;font-size:11px;padding:1px 7px;border-radius:999px;background:var(--warn-soft);color:var(--warn);font-weight:700;">重要更新</span>
+              </div>
+              <div id="updateNotesTxt" style="white-space:pre-line;color:var(--muted);margin-bottom:10px;line-height:1.5;"></div>
+              <div id="updateLinksRow" class="row" style="gap:8px;"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hd"><h3>运行日志</h3><button class="btn xs" id="btnRefreshLogs">刷新</button></div>
+        <pre id="logsBox" class="logs">暂无日志。</pre>
+      </div>
+    </section>
+
+    <section id="page-appearance" class="page">
+      <div class="card">
+        <div class="card-hd"><h3>卡片透明度与磨砂效果</h3><button class="btn xs" id="btnResetAppearance">恢复默认</button></div>
+        <div style="display:flex;flex-direction:column;gap:16px;max-width:460px;">
+          <div>
+            <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+              <span style="font-size:13.5px;font-weight:600;">卡片不透明度</span>
+              <span class="sub" id="alphaVal">42%</span>
+            </div>
+            <input type="range" id="rngCardAlpha" class="qz-slider" min="15" max="95" step="1" value="42" />
+            <div class="sub" style="margin-top:4px;">调低可透出更多背景细节，调高可增强文字对比度（实时生效并自动保存）。</div>
+          </div>
+          <div>
+            <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+              <span style="font-size:13.5px;font-weight:600;">磨砂模糊度</span>
+              <span class="sub" id="blurVal">6px</span>
+            </div>
+            <input type="range" id="rngCardBlur" class="qz-slider" min="0" max="20" step="1" value="6" />
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hd"><h3>自定义背景图</h3><span class="sub" id="bgModeTxt">当前：默认内置背景</span></div>
+        <div style="display:flex;flex-direction:column;gap:14px;">
+          <div class="bg-preview" id="bgPreview"></div>
+          <div class="row">
+            <input type="file" id="bgFileInput" accept="image/png,image/jpeg,image/webp" style="display:none;" />
+            <button class="btn primary" id="btnUploadBg">选择并更换背景图</button>
+            <button class="btn" id="btnResetBg">恢复默认背景</button>
+          </div>
+          <div class="sub">支持 PNG / JPG / WebP 格式（建议 16:9 横屏，15 MB 以内）。上传后保存在 <code>config/</code> 目录，重启或更新程序不丢失。</div>
+        </div>
+      </div>
+    </section>
+  </main>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    let state = { core_running: false, api_online: false, sysproxy: { enabled: false }, mode: "rule", scene: "daily" };
+    let groups = [], delays = {}, types = {}, activeGroup = "", curPage = "home", curPeriod = "day";
+    let toastTimer = null;
+
+    const fmtBytes = (b) => {
+      b = Number(b || 0);
+      if (b < 1024) return b.toFixed(0) + " B";
+      if (b < 1024 ** 2) return (b / 1024).toFixed(1) + " KB";
+      if (b < 1024 ** 3) return (b / 1024 ** 2).toFixed(1) + " MB";
+      return (b / 1024 ** 3).toFixed(2) + " GB";
+    };
+    const fmtUp = (s) => {
+      if (!s) return "-";
+      const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+      return h > 0 ? `${h}h ${m}m` : (m > 0 ? `${m}m ${sec}s` : `${sec}s`);
+    };
+    const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+    const showToast = (msg, isErr = false) => {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.className = "toast show" + (isErr ? " err" : "");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove("show"), 3000);
+    };
+    const api = async (url, opts = {}) => {
+      const r = await fetch(url, { headers: { "Content-Type": "application/json" }, ...opts });
+      return r.json();
+    };
+
+    function applyAppearance(alphaPct, blurPx) {
+      const a = Math.min(95, Math.max(15, Number(alphaPct) || 42));
+      const b = Math.min(20, Math.max(0, Number(blurPx) || 0));
+      document.documentElement.style.setProperty("--card-alpha", (a / 100).toFixed(2));
+      document.documentElement.style.setProperty("--card-blur", b + "px");
+      const av = document.getElementById("alphaVal");
+      const bv = document.getElementById("blurVal");
+      const ra = document.getElementById("rngCardAlpha");
+      const rb = document.getElementById("rngCardBlur");
+      if (av) av.textContent = a + "%";
+      if (bv) bv.textContent = b + "px";
+      if (ra) ra.value = String(a);
+      if (rb) rb.value = String(b);
+    }
+
+    async function loadBgInfo() {
+      try {
+        const r = await api("/api/bg/info");
+        const el = document.getElementById("bgModeTxt");
+        if (el) el.textContent = r && r.custom ? "当前：自定义背景图" : "当前：默认内置背景";
+      } catch {}
+    }
+
+    function refreshBgImage() {
+      document.documentElement.style.setProperty("--bg-url", `url('/api/bg?t=${Date.now()}')`);
+    }
+
+    function go(page) {
+      curPage = page;
+      document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
+      document.querySelectorAll(".nav-pill[data-page]").forEach(b => b.classList.toggle("active", b.dataset.page === page));
+      document.getElementById("page-" + page).classList.add("active");
+      if (page === "nodes") loadProxies();
+      if (page === "context") loadTraffic();
+      if (page === "profile") { loadProfile(); loadRules(); loadSettings(); loadLogs(); }
+      if (page === "appearance") loadBgInfo();
+    }
+
+    document.querySelectorAll(".nav-pill[data-page]").forEach(b => b.addEventListener("click", () => go(b.dataset.page)));
+    const savedTheme = localStorage.getItem("qz_theme");
+    if (savedTheme === "dark" || savedTheme === "light") {
+      document.documentElement.setAttribute("data-theme", savedTheme);
+    }
+    const savedAlpha = localStorage.getItem("qz_card_alpha");
+    const savedBlur = localStorage.getItem("qz_card_blur");
+    applyAppearance(savedAlpha !== null ? Number(savedAlpha) : 42, savedBlur !== null ? Number(savedBlur) : 6);
+
+    document.getElementById("rngCardAlpha").addEventListener("input", (e) => {
+      const a = Number(e.target.value);
+      localStorage.setItem("qz_card_alpha", String(a));
+      applyAppearance(a, localStorage.getItem("qz_card_blur") ?? 6);
+    });
+    document.getElementById("rngCardBlur").addEventListener("input", (e) => {
+      const b = Number(e.target.value);
+      localStorage.setItem("qz_card_blur", String(b));
+      applyAppearance(localStorage.getItem("qz_card_alpha") ?? 42, b);
+    });
+    document.getElementById("btnResetAppearance").addEventListener("click", () => {
+      localStorage.removeItem("qz_card_alpha");
+      localStorage.removeItem("qz_card_blur");
+      applyAppearance(42, 6);
+      showToast("已恢复默认卡片透明度与磨砂度");
+    });
+    document.getElementById("btnUploadBg").addEventListener("click", () => {
+      document.getElementById("bgFileInput").click();
+    });
+    document.getElementById("bgFileInput").addEventListener("change", (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      if (file.size > 15 * 1024 * 1024) {
+        showToast("图片超过 15 MB，请换一张小一点的图片", true);
+        e.target.value = "";
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = async () => {
+        showToast("正在上传背景图...");
+        const r = await api("/api/bg", {
+          method: "POST",
+          body: JSON.stringify({ filename: file.name, data: reader.result }),
+        });
+        e.target.value = "";
+        if (!r || !r.ok) return showToast((r && r.error) || "上传失败", true);
+        refreshBgImage();
+        loadBgInfo();
+        showToast("背景图已更换");
+      };
+      reader.readAsDataURL(file);
+    });
+    document.getElementById("btnResetBg").addEventListener("click", async () => {
+      const r = await api("/api/bg/reset", { method: "POST" });
+      if (!r || !r.ok) return showToast((r && r.error) || "恢复失败", true);
+      refreshBgImage();
+      loadBgInfo();
+      showToast("已恢复默认背景图");
+    });
+    document.getElementById("btnTheme").addEventListener("click", () => {
+      const cur = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
+      document.documentElement.setAttribute("data-theme", cur);
+      localStorage.setItem("qz_theme", cur);
+    });
+    document.getElementById("btnQuit").addEventListener("click", async () => {
+      await api("/api/quit", { method: "POST" });
+      window.close();
+    });
+    document.getElementById("btnConnect").addEventListener("click", toggleConnect);
+    document.querySelectorAll(".scene-card[data-scene]").forEach(b => b.addEventListener("click", async () => {
+      showToast("正在切换场景...");
+      const r = await api("/api/scene", { method: "POST", body: JSON.stringify({ scene: b.dataset.scene }) });
+      if (!r.ok) return showToast(r.error || "切换失败", true);
+      showToast(r.message || "场景已切换");
+      await refreshStatus();
+      await loadProxies();
+    }));
+    document.querySelectorAll("button[data-mode]").forEach(b => b.addEventListener("click", async () => {
+      const r = await api("/api/mode", { method: "PATCH", body: JSON.stringify({ mode: b.dataset.mode }) });
+      if (!r.ok) return showToast(r.error || "切换失败", true);
+      showToast(`已切换为「${{ rule: "规则", global: "全局", direct: "直连" }[b.dataset.mode]}」模式`);
+      refreshStatus();
+    }));
+    document.getElementById("btnDoctor").addEventListener("click", runDoctor);
+    document.getElementById("nodeSearch").addEventListener("input", renderProxies);
+    document.getElementById("btnTestAll").addEventListener("click", testAllNodes);
+    document.getElementById("btnRefreshNodes").addEventListener("click", loadProxies);
+    document.querySelectorAll("button[data-period]").forEach(b => b.addEventListener("click", () => {
+      curPeriod = b.dataset.period;
+      loadTraffic();
+    }));
+    document.getElementById("btnResetTraffic").addEventListener("click", async () => {
+      await api("/api/traffic/reset", { method: "POST" });
+      showToast("统计已清空");
+      loadTraffic();
+    });
+    document.getElementById("btnOpenDir").addEventListener("click", async () => {
+      try {
+        const r = await api("/api/open-dir", { method: "POST" });
+        if (!r || !r.ok) return showToast((r && r.error) || "打开配置目录失败", true);
+        showToast("已打开配置目录：" + (r.path || ""));
+      } catch (e) {
+        showToast("打开配置目录失败：" + (e.message || e), true);
+      }
+    });
+    document.getElementById("btnImportSub").addEventListener("click", importSub);
+    document.getElementById("btnRefreshSub").addEventListener("click", refreshSub);
+    document.getElementById("btnRefreshLogs").addEventListener("click", loadLogs);
+    document.getElementById("btnAddDirect").addEventListener("click", () => addCustomRule(document.getElementById("newRuleDomain").value, "DIRECT"));
+    document.getElementById("btnAddProxy").addEventListener("click", () => addCustomRule(document.getElementById("newRuleDomain").value, "PROXY"));
+
+    document.getElementById("btnToggleSysProxy").addEventListener("click", async () => {
+      const btn = document.getElementById("btnToggleSysProxy");
+      if (btn.disabled) return;
+      btn.disabled = true;
+      try {
+        const next = !(state.sysproxy && state.sysproxy.enabled);
+        const r = await api("/api/sysproxy", { method: "POST", body: JSON.stringify({ enable: next }) });
+        if (!r.ok) return showToast(r.error || "切换失败", true);
+        showToast(next ? "已开启系统代理" : "已关闭系统代理");
+        await refreshStatus();
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    document.getElementById("btnToggleTun").addEventListener("click", async () => {
+      const btn = document.getElementById("btnToggleTun");
+      if (btn.disabled) return;
+      btn.disabled = true;
+      try {
+        const next = !state.tun_enabled;
+        showToast(next ? "正在开启虚拟网卡..." : "正在关闭虚拟网卡...");
+        const r = await api("/api/tun", { method: "POST", body: JSON.stringify({ enable: next }) });
+        if (!r.ok) {
+          if (r.need_admin) {
+            showToast("正在请求管理员权限并开启虚拟网卡...");
+            const ra = await api("/api/relaunch-admin", { method: "POST", body: JSON.stringify({ enable_tun: true }) });
+            if (ra && ra.ok) {
+              setTimeout(() => window.close(), 500);
+              return;
+            }
+            return showToast((ra && ra.error) || "未授予管理员权限", true);
+          }
+          return showToast(r.error || "开启失败", true);
+        }
+        showToast(next ? (r.tun_enabled === false ? "正在重启内核并开启虚拟网卡..." : "虚拟网卡 (TUN) 已开启") : "虚拟网卡已关闭");
+        await refreshStatus();
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    async function refreshStatus() {
+      try { state = await api("/api/status"); } catch { return; }
+      const pOn = !!(state.sysproxy && state.sysproxy.enabled);
+      const tunOn = !!state.tun_enabled;
+      const connected = state.core_running && (pOn || tunOn);
+      document.getElementById("statePill").className = "state-pill" + (connected ? " on" : "");
+      document.getElementById("stateText").textContent = connected ? "已连接" : (state.core_running ? "内核就绪" : "已断开");
+      document.getElementById("heroTitle").textContent = connected ? "轻舟已启航" : "准备就绪";
+      if (state.version !== "qingzhou-1.4") {
+        document.getElementById("heroDesc").textContent = "检测到旧版后台仍在占用 8765 端口，请先点左上角「安全退出」，再双击 start.bat 启动新版。";
+      } else {
+        document.getElementById("heroDesc").textContent = connected ? (tunOn ? "虚拟网卡 (TUN) 与规则分流已就绪。" : "流量正按你的场景与规则平稳转发。") : "点击右侧连接，轻舟会自动启动内核并接管系统代理。";
+      }
+      const bSp = document.getElementById("btnToggleSysProxy");
+      bSp.textContent = pOn ? "已开启" : "已关闭";
+      bSp.className = "btn" + (pOn ? " primary" : "");
+      const bTun = document.getElementById("btnToggleTun");
+      bTun.textContent = tunOn ? "已开启" : "已关闭";
+      bTun.className = "btn" + (tunOn ? " primary" : "");
+      document.getElementById("tunDesc").textContent = "全局接管所有软件、游戏与命令行（默认关闭）";
+      document.getElementById("heroMode").textContent = { rule: "规则", global: "全局", direct: "直连" }[state.mode] || state.mode;
+      document.getElementById("heroUp").textContent = fmtUp(state.uptime_sec);
+      const btn = document.getElementById("btnConnect");
+      btn.className = "cta-connect" + (connected ? " on" : "");
+      btn.innerHTML = connected ? "<span>断开连接</span>" : "<span>立即连接</span>";
+
+      const sp = state.speed || {};
+      document.getElementById("spdDown").textContent = fmtBytes(sp.down) + "/s";
+      document.getElementById("spdUp").textContent = fmtBytes(sp.up) + "/s";
+      document.getElementById("spdActive").textContent = sp.active || 0;
+      document.getElementById("tileTotal").textContent = fmtBytes((state.total_up || 0) + (state.total_down || 0));
+      document.getElementById("tileHosts").textContent = state.host_count || 0;
+      document.getElementById("tileRules").textContent = `${state.rule_count_custom || 0} 条`;
+
+      document.querySelectorAll(".scene-card[data-scene]").forEach(c => c.classList.toggle("active", c.dataset.scene === state.scene));
+    }
+
+    async function refreshMem() {
+      try {
+        const m = await api("/api/memory");
+        document.getElementById("tileMem").textContent = `${m.total_mb || 0} MB`;
+      } catch {}
+    }
+
+    async function toggleConnect() {
+      const connected = state.core_running && ((state.sysproxy && state.sysproxy.enabled) || state.tun_enabled);
+      if (connected) {
+        await api("/api/disconnect", { method: "POST" });
+        showToast("已断开连接（系统代理与 TUN 已关闭）");
+      } else {
+        showToast("正在连接...");
+        const r = await api("/api/connect", { method: "POST" });
+        if (!r.ok) showToast(r.error || "连接失败", true);
+        else showToast("连接成功");
+      }
+      await refreshStatus();
+      await loadProxies();
+    }
+
+    async function runDoctor() {
+      const grid = document.getElementById("doctorGrid");
+      const scoreEl = document.getElementById("docScore");
+      grid.innerHTML = `<div class="doc-item"><div class="dn">正在体检与自愈...</div><div class="dd">正在并行检测内核、代理、GeoIP 与节点延迟（约 2~3 秒）。</div></div>`;
+      let r;
+      try {
+        r = await api("/api/doctor", { method: "POST", body: JSON.stringify({ auto_fix: true }) });
+      } catch (e) {
+        grid.innerHTML = `<div class="doc-item"><div class="dn"><span>体检失败</span><span class="st-err">异常</span></div><div class="dd">无法连接本地后台服务，请双击 start.bat 重启轻舟。</div></div>`;
+        return showToast("体检失败", true);
+      }
+      if (!r || !r.ok) {
+        grid.innerHTML = `<div class="doc-item"><div class="dn"><span>体检接口未响应</span><span class="st-err">旧版后台</span></div><div class="dd">${esc((r && r.error) || "可能是旧版后台占用 8765 端口，请双击 start.bat 重启。")}</div></div>`;
+        return showToast((r && r.error) || "体检失败，请重启", true);
+      }
+      scoreEl.textContent = `健康度 ${r.score} 分`;
+      const mapLbl = { ok: ["正常", "st-ok"], fixed: ["已修复", "st-fixed"], warn: ["提示", "st-warn"], err: ["异常", "st-err"] };
+      grid.innerHTML = (r.items || []).map(it => {
+        const [t, c] = mapLbl[it.status] || ["正常", "st-ok"];
+        return `<div class="doc-item"><div class="dn"><span>${esc(it.name)}</span><span class="${c}">${t}</span></div><div class="dd">${esc(it.detail)}</div></div>`;
+      }).join("");
+      showToast("体检完成");
+      refreshStatus();
+      loadProxies();
+    }
+
+    async function loadProxies() {
+      if (!state.api_online) {
+        document.getElementById("groupTabs").innerHTML = "";
+        document.getElementById("nodesGrid").innerHTML = `<div class="card sub" style="grid-column:1/-1;">连接后这里会显示所有可用节点。</div>`;
+        return;
+      }
+      const r = await api("/api/proxies");
+      if (!r.ok) return;
+      groups = r.groups || [];
+      delays = r.delays || {};
+      types = r.types || {};
+      if (!groups.length) return;
+      if (!activeGroup || !groups.some(g => g.name === activeGroup)) activeGroup = groups[0].name;
+      document.getElementById("heroNode").textContent = groups[0].now || "-";
+      renderProxies();
+    }
+
+    function renderProxies() {
+      const tabs = document.getElementById("groupTabs");
+      const grid = document.getElementById("nodesGrid");
+      const kw = (document.getElementById("nodeSearch").value || "").trim().toLowerCase();
+      tabs.innerHTML = "";
+      groups.forEach(g => {
+        const b = document.createElement("button");
+        b.className = "tab-pill" + (g.name === activeGroup ? " active" : "");
+        b.textContent = g.name;
+        b.addEventListener("click", () => { activeGroup = g.name; renderProxies(); });
+        tabs.appendChild(b);
+      });
+      const g = groups.find(x => x.name === activeGroup);
+      grid.innerHTML = "";
+      if (!g) return;
+      g.all.filter(n => !kw || n.toLowerCase().includes(kw)).forEach(name => {
+        const d = delays[name] || 0;
+        const selected = name === g.now;
+        const cls = !d ? "" : (d < 0 ? "ping-bad" : (d < 180 ? "ping-ok" : (d < 450 ? "ping-warn" : "ping-bad")));
+        const card = document.createElement("div");
+        card.className = "node" + (selected ? " selected" : "");
+        card.innerHTML = `
+          <div class="node-name">${esc(name)}</div>
+          <div class="node-bot">
+            <span>${esc(types[name] || "Proxy")}${selected ? " · 使用中" : ""}</span>
+            <span class="ping ${cls}">${d > 0 ? d + " ms" : (d < 0 ? "超时" : "测速")}</span>
+          </div>`;
+        card.addEventListener("click", async () => {
+          const r = await api(`/api/proxies/${encodeURIComponent(g.name)}`, { method: "PUT", body: JSON.stringify({ name }) });
+          if (r.ok) showToast(`已切换到：${name}`);
+          loadProxies();
+        });
+        card.querySelector(".ping").addEventListener("click", async (e) => {
+          e.stopPropagation();
+          e.target.textContent = "测速中";
+          const r = await api(`/api/delay/${encodeURIComponent(name)}`);
+          delays[name] = (r.ok && r.delay > 0) ? r.delay : -1;
+          renderProxies();
+        });
+        grid.appendChild(card);
+      });
+    }
+
+    async function testAllNodes() {
+      const g = groups.find(x => x.name === activeGroup);
+      if (!g) return;
+      showToast(`正在测速「${g.name}」...`);
+      await Promise.all(g.all.map(async n => {
+        const r = await api(`/api/delay/${encodeURIComponent(n)}`);
+        delays[n] = (r.ok && r.delay > 0) ? r.delay : -1;
+      }));
+      renderProxies();
+      showToast("测速完成");
+    }
+
+    async function addCustomRule(domain, action) {
+      domain = (domain || "").trim();
+      if (!domain) return showToast("请输入域名", true);
+      const r = await api("/api/rules", { method: "POST", body: JSON.stringify({ domain, action }) });
+      if (!r.ok) return showToast(r.error || "保存失败", true);
+      document.getElementById("newRuleDomain").value = "";
+      showToast(`已将 ${domain} 设为${action === "DIRECT" ? "直连" : "代理"}${r.reloaded ? "并热重载" : ""}`);
+      loadRules();
+      refreshStatus();
+    }
+
+    async function loadRules() {
+      const r = await api("/api/rules");
+      const list = r.rules || [];
+      const box = document.getElementById("rulesList");
+      if (!list.length) {
+        box.innerHTML = `<span class="muted">暂无自定义规则。可在「流量上下文」里直接点击网站旁的“直连/代理”按钮添加。</span>`;
+        return;
+      }
+      box.innerHTML = "";
+      list.forEach(item => {
+        const row = document.createElement("div");
+        row.className = "row";
+        row.style.justifyContent = "space-between";
+        row.style.padding = "8px 0";
+        row.style.borderBottom = "1px solid var(--border)";
+        const cls = item.action === "DIRECT" ? "direct" : "proxy";
+        row.innerHTML = `<span><strong>${esc(item.domain)}</strong> <span class="chip ${cls}">${item.action === "DIRECT" ? "直连" : "代理"}</span></span>
+          <button class="btn xs danger">删除</button>`;
+        row.querySelector("button").addEventListener("click", async () => {
+          await api("/api/rules/delete", { method: "POST", body: JSON.stringify({ domain: item.domain }) });
+          showToast(`已移除 ${item.domain}`);
+          loadRules();
+          refreshStatus();
+        });
+        box.appendChild(row);
+      });
+    }
+
+    async function loadTraffic() {
+      let t;
+      try { t = await api(`/api/traffic?period=${curPeriod}`); } catch { return; }
+      const total = (t.total_up || 0) + (t.total_down || 0);
+      document.getElementById("ctxTotalTxt").textContent = `累计 ${fmtBytes(total)}（↓ ${fmtBytes(t.total_down)} / ↑ ${fmtBytes(t.total_up)}）`;
+
+      const rt = { "代理": 0, "直连": 0 };
+      (t.routes || []).forEach(x => { if (x.route in rt) rt[x.route] += x.total; });
+      const rSum = rt["代理"] + rt["直连"];
+      document.getElementById("ctxRouteTxt").textContent = rSum > 0 ? `代理 ${Math.round((rt["代理"] / rSum) * 100)}% · 直连 ${Math.round((rt["直连"] / rSum) * 100)}%` : "暂无流量";
+
+      const bars = t.bars || [];
+      const svg = document.getElementById("barChart");
+      const W = 500, H = 165, pT = 12, pB = 22, plotH = H - pT - pB;
+      const maxV = Math.max(...bars.map(b => b.up + b.down), 1024);
+      const step = W / Math.max(bars.length, 1);
+      const bw = Math.max(4, Math.min(18, step * 0.6));
+      let out = `<line x1="0" y1="${pT + plotH}" x2="${W}" y2="${pT + plotH}" stroke="var(--border)"/>`;
+      bars.forEach((b, i) => {
+        const v = b.up + b.down;
+        const h = v > 0 ? Math.max(4, (v / maxV) * plotH) : 2;
+        const x = i * step + (step - bw) / 2;
+        out += `<rect x="${x}" y="${pT + plotH - h}" width="${bw}" height="${h}" rx="3" fill="${v > 0 ? "var(--accent)" : "var(--surface)"}"/>`;
+        if (bars.length <= 10 || i % Math.ceil(bars.length / 8) === 0) {
+          out += `<text x="${x + bw / 2}" y="${H - 5}" text-anchor="middle" fill="var(--muted)" font-size="10">${esc(b.label)}</text>`;
+        }
+      });
+      svg.innerHTML = out;
+
+      const nodes = t.nodes || [];
+      const maxN = Math.max(...nodes.map(x => x.total), 1);
+      document.getElementById("rankNodes").innerHTML = nodes.length ? nodes.slice(0, 5).map(n => `
+        <div class="rank-item">
+          <div class="row" style="justify-content:space-between;font-size:12.5px;"><strong>${esc(n.node)}</strong><span class="muted">${fmtBytes(n.total)}</span></div>
+          <div class="rank-bar"><div style="width:${(n.total / maxN) * 100}%"></div></div>
+        </div>`).join("") : `<div class="sub">产生流量后自动显示节点占用</div>`;
+
+      const tbody = document.getElementById("hostsBody");
+      tbody.innerHTML = "";
+      const hosts = t.hosts || [];
+      if (!hosts.length) {
+        tbody.innerHTML = `<tr><td colspan="4" class="muted" style="text-align:center;padding:18px;">暂无网站流量记录</td></tr>`;
+        return;
+      }
+      hosts.forEach(h => {
+        const cls = h.last_node === "DIRECT" ? "direct" : (h.last_node === "REJECT" ? "reject" : "proxy");
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td><strong>${esc(h.host)}</strong></td>
+          <td><div class="chain"><span class="chip">${esc(h.last_app || "浏览器")}</span><span>→</span><span class="chip">${esc(h.last_rule)}</span><span>→</span><span class="chip ${cls}">${esc(h.last_node)}</span></div></td>
+          <td><strong>${fmtBytes(h.total)}</strong></td>
+          <td><div class="row" style="gap:6px;"><button class="btn xs btn-d">直连</button><button class="btn xs btn-p">代理</button></div></td>`;
+        tr.querySelector(".btn-d").addEventListener("click", () => addCustomRule(h.host, "DIRECT"));
+        tr.querySelector(".btn-p").addEventListener("click", () => addCustomRule(h.host, "PROXY"));
+        tbody.appendChild(tr);
+      });
+    }
+
+    async function loadProfile() {
+      const p = await api("/api/profile");
+      if (!p.exists) return;
+      document.getElementById("pfName").textContent = `当前配置：${p.name || "config.yaml"}`;
+      document.getElementById("pfMeta").textContent = `${p.proxy_count ?? 0} 节点 · ${p.group_count ?? 0} 策略组 · ${p.rule_count ?? 0} 规则 · 更新于 ${p.updated_at || "-"}`;
+      const srcEl = document.getElementById("pfSource");
+      srcEl.textContent = p.source_url_masked ? `订阅来源：${p.source_url_masked}` : "";
+      document.getElementById("btnRefreshSub").style.display = p.has_source_url ? "inline-block" : "none";
+      document.getElementById("pfHint").style.display = p.has_source_url ? "none" : "block";
+      const u = p.userinfo || {};
+      const wrap = document.getElementById("pfQuotaWrap");
+      if (u.total && u.total > 0) {
+        const used = (u.upload || 0) + (u.download || 0);
+        const pct = Math.min(100, (used / u.total) * 100);
+        wrap.style.display = "block";
+        document.getElementById("pfQuotaText").textContent = `已用 ${fmtBytes(used)} / ${fmtBytes(u.total)} (${pct.toFixed(1)}%)`;
+        document.getElementById("pfQuotaBar").style.width = `${pct}%`;
+        document.getElementById("pfExpireText").textContent = u.expire ? `到期：${new Date(u.expire * 1000).toISOString().slice(0, 10)}` : "";
+      } else {
+        wrap.style.display = "none";
+      }
+    }
+
+    async function importSub() {
+      const url = document.getElementById("subUrl").value.trim();
+      if (!url) return showToast("请输入订阅链接", true);
+      showToast("正在更新订阅...");
+      const r = await api("/api/subscription", { method: "POST", body: JSON.stringify({ url }) });
+      if (!r.ok) return showToast(r.error || "更新失败", true);
+      document.getElementById("subUrl").value = "";
+      showToast(r.reloaded ? "订阅已更新并热重载" : "订阅已保存");
+      loadProfile();
+      loadProxies();
+    }
+
+    async function refreshSub() {
+      showToast("正在刷新订阅...");
+      const r = await api("/api/subscription/refresh", { method: "POST" });
+      if (!r.ok) return showToast(r.error || "刷新失败", true);
+      showToast(r.reloaded ? "订阅已刷新并热重载" : "订阅已刷新");
+      loadProfile();
+      loadProxies();
+    }
+
+    let curSettings = { autostart: false, auto_connect: false, allow_lan: false };
+    async function loadSettings() {
+      let s;
+      try { s = await api("/api/settings"); } catch { return; }
+      if (!s || !s.ok) return;
+      curSettings = s;
+      const setBtn = (id, on) => {
+        const b = document.getElementById(id);
+        b.textContent = on ? "已开启" : "已关闭";
+        b.className = "btn xs" + (on ? " primary" : "");
+      };
+      setBtn("btnToggleAutoStart", !!s.autostart);
+      setBtn("btnToggleAutoConnect", !!s.auto_connect);
+      setBtn("btnToggleLan", !!s.allow_lan);
+      document.getElementById("lanAddrTxt").textContent = s.allow_lan ? `局域网地址：${s.lan_ip}:7890` : "允许手机/平板连入 7890";
+      document.getElementById("shortcutTxt").textContent = s.shortcut_exists ? "桌面图标已就绪（可重新覆盖）" : "生成专属青玉波纹快捷方式";
+      document.getElementById("setPinTxt").textContent = s.pinned_node ? `已锁定：${s.pinned_node}` : "IP 锁定保护";
+    }
+    document.getElementById("btnToggleAutoStart").addEventListener("click", async () => {
+      const r = await api("/api/settings/autostart", { method: "POST", body: JSON.stringify({ enable: !curSettings.autostart }) });
+      if (!r.ok) return showToast(r.error || "设置失败", true);
+      showToast(r.autostart ? "已开启开机自启" : "已关闭开机自启");
+      loadSettings();
+    });
+    document.getElementById("btnToggleAutoConnect").addEventListener("click", async () => {
+      const r = await api("/api/settings/autoconnect", { method: "POST", body: JSON.stringify({ enable: !curSettings.auto_connect }) });
+      if (!r.ok) return showToast(r.error || "设置失败", true);
+      showToast(r.auto_connect ? "已开启启动自动连接" : "已关闭启动自动连接");
+      loadSettings();
+    });
+    document.getElementById("btnToggleLan").addEventListener("click", async () => {
+      const r = await api("/api/allow-lan", { method: "POST", body: JSON.stringify({ enable: !curSettings.allow_lan }) });
+      if (!r.ok) return showToast(r.error || "需先连接内核", true);
+      showToast(r.allow_lan ? "已开启局域网共享" : "已关闭局域网共享");
+      loadSettings();
+    });
+    document.getElementById("btnInstallShortcuts").addEventListener("click", async () => {
+      const r = await api("/api/settings/install-shortcuts", { method: "POST" });
+      if (!r.ok) return showToast(r.error || "创建失败", true);
+      showToast("已创建桌面与开始菜单图标！");
+      loadSettings();
+    });
+
+    document.getElementById("btnCheckUpdate").addEventListener("click", async () => {
+      const btn = document.getElementById("btnCheckUpdate");
+      const statusTxt = document.getElementById("updateStatusTxt");
+      const box = document.getElementById("updateResultBox");
+      const titleTxt = document.getElementById("updateTitleTxt");
+      const forceTag = document.getElementById("updateForceTag");
+      const notesTxt = document.getElementById("updateNotesTxt");
+      const linksRow = document.getElementById("updateLinksRow");
+
+      btn.disabled = true;
+      btn.textContent = "检查中...";
+      statusTxt.textContent = "正在拉取更新清单...";
+      box.style.display = "none";
+      linksRow.textContent = "";
+
+      try {
+        const r = await api("/api/check-update");
+        if (!r || !r.ok) {
+          const msg = (r && r.error) || "检查更新失败";
+          statusTxt.textContent = `当前版本 v${(r && r.current_version) || "?"} · ${msg}`;
+          showToast(msg, true);
+          return;
+        }
+        if (!r.has_update) {
+          statusTxt.textContent = `当前已是最新版（v${r.current_version}）`;
+          showToast(`当前已是最新版 v${r.current_version}`);
+          return;
+        }
+
+        const newVer = r.tag || `v${r.latest_version}`;
+        statusTxt.textContent = `发现新版本 ${newVer}（当前 v${r.current_version}）`;
+        titleTxt.textContent = `轻舟 ${newVer} 已发布`;
+        forceTag.style.display = r.force_update ? "inline-block" : "none";
+        notesTxt.textContent = r.notes || "暂无更新说明。";
+
+        const addLink = (label, href, primary) => {
+          if (!href) return;
+          const a = document.createElement("a");
+          a.href = href;
+          a.target = "_blank";
+          a.rel = "noopener";
+          a.textContent = label;
+          a.className = "btn xs" + (primary ? " primary" : "");
+          a.style.textDecoration = "none";
+          linksRow.appendChild(a);
+        };
+        if (r.installer && r.installer.url) addLink("下载标准安装包 (.exe)", r.installer.url, true);
+        if (r.portable && r.portable.url) addLink("下载便携包 (.zip)", r.portable.url, false);
+        if (r.release_url) addLink("查看 Release", r.release_url, false);
+
+        box.style.display = "block";
+        showToast(`发现新版本 ${newVer}`);
+      } catch {
+        statusTxt.textContent = "网络异常，无法检查更新";
+        showToast("检查更新失败", true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "检查更新";
+      }
+    });
+
+    async function loadLogs() {
+      const r = await api("/api/logs");
+      document.getElementById("logsBox").textContent = r.logs || "暂无日志。";
+    }
+
+    (async () => {
+      await refreshStatus();
+      await loadProxies();
+      refreshMem();
+      setInterval(() => { if (!document.hidden) refreshStatus(); }, 2500);
+      setInterval(() => { if (!document.hidden) refreshMem(); }, 6000);
+      setInterval(() => { if (!document.hidden && curPage === "context") loadTraffic(); }, 2500);
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) {
+          refreshStatus();
+          if (curPage === "context") loadTraffic();
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

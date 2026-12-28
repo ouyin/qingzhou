@@ -151,7 +151,6 @@ jobs:
             --clean `
             --noconsole `
             --noupx `
-            --uac-admin `
             --name "${{ env.APP_NAME }}" `
             --icon "ui/qingzhou.ico" `
             --version-file "version_info.txt" `

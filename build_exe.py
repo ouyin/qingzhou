@@ -109,7 +109,6 @@ def main():
         "--clean",
         "--noconsole",
         "--noupx",
-        "--uac-admin",
         "--name",
         APP_NAME,
         "--icon",

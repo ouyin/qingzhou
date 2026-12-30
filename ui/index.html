@@ -693,7 +693,12 @@
       toastTimer = setTimeout(() => el.classList.remove("show"), 3000);
     };
     const api = async (url, opts = {}) => {
-      const r = await fetch(url, { headers: { "Content-Type": "application/json" }, ...opts });
+      const headers = {
+        "Content-Type": "application/json",
+        ...(window.__QZ_TOKEN__ ? { "X-Qingzhou-Token": window.__QZ_TOKEN__ } : {}),
+        ...(opts.headers || {}),
+      };
+      const r = await fetch(url, { ...opts, headers });
       return r.json();
     };
 
@@ -1194,7 +1199,8 @@
       const r = await api("/api/subscription", { method: "POST", body: JSON.stringify({ url }) });
       if (!r.ok) return showToast(r.error || "更新失败", true);
       document.getElementById("subUrl").value = "";
-      showToast(r.reloaded ? "订阅已更新并热重载" : "订阅已保存");
+      const via = r.via_proxy ? "（通过本地代理拉取）" : "";
+      showToast((r.reloaded ? "订阅已更新并热重载" : "订阅已保存") + via);
       loadProfile();
       loadProxies();
     }
@@ -1203,7 +1209,8 @@
       showToast("正在刷新订阅...");
       const r = await api("/api/subscription/refresh", { method: "POST" });
       if (!r.ok) return showToast(r.error || "刷新失败", true);
-      showToast(r.reloaded ? "订阅已刷新并热重载" : "订阅已刷新");
+      const via = r.via_proxy ? "（通过本地代理拉取）" : "";
+      showToast((r.reloaded ? "订阅已刷新并热重载" : "订阅已刷新") + via);
       loadProfile();
       loadProxies();
     }

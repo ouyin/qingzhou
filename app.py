@@ -54,6 +54,7 @@ TRAFFIC_FILE = CONFIG_DIR / "traffic_stats.json"
 RULES_FILE = CONFIG_DIR / "custom_rules.json"
 PREFS_FILE = CONFIG_DIR / "user_prefs.json"
 LOG_FILE = CONFIG_DIR / "mihomo.log"
+PID_FILE = CONFIG_DIR / "mihomo.pid"
 UI_FILE = RES_DIR / "ui" / "index.html"
 ICON_FILE = RES_DIR / "ui" / "qingzhou.ico"
 AUTOSTART_NAME = "Qingzhou"
@@ -61,6 +62,7 @@ LEGACY_AUTOSTART_NAME = "QingZhouProxy"
 
 WEB_HOST = "127.0.0.1"
 WEB_PORT = 8765
+WEB_TOKEN = secrets.token_urlsafe(24)
 MIHOMO_HOST = "127.0.0.1"
 MIHOMO_PORT = 9090
 MIHOMO_API = "http://" + f"{MIHOMO_HOST}:{MIHOMO_PORT}"
@@ -695,10 +697,18 @@ def validate_config_file(path: Path) -> tuple[bool, str]:
         return False, str(e)
 
 
+def _is_valid_rule_target(target: str) -> bool:
+    if not target or len(target) > 253:
+        return False
+    if re.match(r"^\d{1,3}(\.\d{1,3}){3}$", target):
+        return all(0 <= int(part) <= 255 for part in target.split("."))
+    return bool(re.match(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$", target))
+
+
 def upsert_custom_rule(domain: str, action: str) -> dict:
     domain = domain.strip().lower()
-    if not domain or domain == "未知":
-        return {"ok": False, "error": "无效域名"}
+    if not domain or domain == "未知" or not _is_valid_rule_target(domain):
+        return {"ok": False, "error": "域名或 IP 格式无效"}
     action = action.upper()
     if action not in ("DIRECT", "PROXY", "REJECT"):
         return {"ok": False, "error": "不支持的规则动作"}
@@ -1070,19 +1080,41 @@ def read_logs(max_lines: int = 120) -> str:
         return f"读取日志失败：{e}"
 
 
-def kill_stale_mihomo():
-    if not _is_windows():
-        return
+def _save_core_pid(pid: int):
     try:
-        subprocess.run(
-            ["taskkill", "/F", "/IM", "mihomo.exe"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=5,
-            creationflags=subprocess.CREATE_NO_WINDOW,
-        )
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        PID_FILE.write_text(str(int(pid)), encoding="utf-8")
     except Exception:
         pass
+
+
+def _clear_core_pid():
+    try:
+        if PID_FILE.exists():
+            PID_FILE.unlink()
+    except Exception:
+        pass
+
+
+def kill_stale_mihomo():
+    """仅按记录的 PID 精确清理轻舟自身遗留的 mihomo 进程，避免误杀其他客户端内核。"""
+    if not _is_windows() or not PID_FILE.exists():
+        return
+    try:
+        raw = PID_FILE.read_text(encoding="utf-8", errors="ignore").strip()
+        pid = int(raw) if raw.isdigit() else 0
+        if pid > 0 and pid != os.getpid():
+            subprocess.run(
+                ["taskkill", "/F", "/PID", str(pid)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+    except Exception:
+        pass
+    finally:
+        _clear_core_pid()
 
 
 def cleanup_bad_geoip():
@@ -1146,8 +1178,10 @@ def start_core() -> dict:
                 stderr=subprocess.STDOUT,
                 creationflags=creationflags,
             )
+            _save_core_pid(core_proc.pid)
             for _ in range(40):
                 if core_proc.poll() is not None:
+                    _clear_core_pid()
                     return {"ok": False, "error": "内核启动失败，请点击「工具 → 运行日志」查看原因"}
                 try:
                     cfg = mihomo_request("GET", "/configs", timeout=1.0)
@@ -1159,6 +1193,7 @@ def start_core() -> dict:
                 time.sleep(0.25)
             return {"ok": True, "pid": core_proc.pid, "warning": "内核仍在初始化，请稍候刷新。"}
         except Exception as e:
+            _clear_core_pid()
             return {"ok": False, "error": f"启动内核异常：{e}"}
 
 
@@ -1185,6 +1220,7 @@ def stop_core() -> dict:
             except Exception:
                 pass
             core_log_handle = None
+        _clear_core_pid()
     try:
         kill_stale_mihomo()
     except Exception:
@@ -1432,16 +1468,33 @@ def get_profile_info() -> dict:
     }
 
 
+def _fetch_url_with_fallback(url: str, headers: dict, timeout: float = 15.0) -> tuple[str, dict, bool]:
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with DIRECT_OPENER.open(req, timeout=timeout) as resp:
+            return resp.read().decode("utf-8", errors="replace"), dict(resp.headers.items()), False
+    except Exception as direct_err:
+        if not is_api_online():
+            raise direct_err
+        proxy_url = "http://" + get_proxy_addr()
+        proxy_opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url}))
+        req_retry = urllib.request.Request(url, headers=headers)
+        with proxy_opener.open(req_retry, timeout=timeout) as resp:
+            return resp.read().decode("utf-8", errors="replace"), dict(resp.headers.items()), True
+
+
 def download_subscription(sub_url: str) -> dict:
     sub_url = sub_url.strip()
-    if not (sub_url.startswith("http") and "://" in sub_url):
-        return {"ok": False, "error": "请输入有效的订阅链接"}
+    parsed_sub = urllib.parse.urlparse(sub_url)
+    if parsed_sub.scheme not in ("http", "https") or not parsed_sub.netloc:
+        return {"ok": False, "error": "请输入有效的 http/https 订阅链接"}
     try:
-        req = urllib.request.Request(sub_url, headers={"User-Agent": "clash.meta/mihomo"})
-        with DIRECT_OPENER.open(req, timeout=20) as resp:
-            content = resp.read().decode("utf-8", errors="replace")
-            userinfo_raw = resp.headers.get("Subscription-Userinfo", "")
-            disp = resp.headers.get("Content-Disposition", "")
+        content, resp_headers, via_proxy = _fetch_url_with_fallback(
+            sub_url, {"User-Agent": "clash.meta/mihomo"}, timeout=20
+        )
+        hdrs_lower = {k.lower(): v for k, v in resp_headers.items()}
+        userinfo_raw = hdrs_lower.get("subscription-userinfo", "")
+        disp = hdrs_lower.get("content-disposition", "")
         if "proxies:" not in content and "proxy-groups:" not in content:
             return {"ok": False, "error": "下载内容不像有效的 Clash/Mihomo YAML 配置"}
 
@@ -1489,7 +1542,7 @@ def download_subscription(sub_url: str) -> dict:
                 "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             },
         )
-        return {"ok": True, "reloaded": bool(rule_res.get("reloaded")), "size": len(content), "profile": get_profile_info()}
+        return {"ok": True, "reloaded": bool(rule_res.get("reloaded")), "via_proxy": via_proxy, "size": len(content), "profile": get_profile_info()}
     except Exception as e:
         return {"ok": False, "error": f"订阅下载失败：{e}"}
 
@@ -1605,7 +1658,39 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _check_local_host(self) -> bool:
+        host = (self.headers.get("Host") or "").strip().lower()
+        allowed_hosts = {
+            f"{WEB_HOST}:{WEB_PORT}",
+            f"localhost:{WEB_PORT}",
+            WEB_HOST,
+            "localhost",
+        }
+        if host not in allowed_hosts:
+            self._send_json({"ok": False, "error": "禁止非本地 Host 访问"}, 403)
+            return False
+        return True
+
+    def _check_write_auth(self) -> bool:
+        if not self._check_local_host():
+            return False
+        origin = (self.headers.get("Origin") or "").strip().lower()
+        allowed_origins = {
+            f"http://{WEB_HOST}:{WEB_PORT}",
+            f"http://localhost:{WEB_PORT}",
+        }
+        if origin and origin not in allowed_origins:
+            self._send_json({"ok": False, "error": "非法请求来源"}, 403)
+            return False
+        token = (self.headers.get("X-Qingzhou-Token") or "").strip()
+        if not token or not secrets.compare_digest(token, WEB_TOKEN):
+            self._send_json({"ok": False, "error": "本地会话令牌无效，请刷新页面"}, 403)
+            return False
+        return True
+
     def do_GET(self):
+        if not self._check_local_host():
+            return
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
@@ -1666,9 +1751,16 @@ class Handler(BaseHTTPRequestHandler):
             if not UI_FILE.exists():
                 self._send_json({"error": "ui/index.html 不存在"}, 404)
                 return
-            html = UI_FILE.read_bytes()
+            html_text = UI_FILE.read_text(encoding="utf-8")
+            token_script = f"<script>window.__QZ_TOKEN__ = {json.dumps(WEB_TOKEN)};</script></head>"
+            if "</head>" in html_text:
+                html_text = html_text.replace("</head>", token_script, 1)
+            else:
+                html_text = token_script + html_text
+            html = html_text.encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(html)))
             self.end_headers()
             self.wfile.write(html)
@@ -1848,6 +1940,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json({"error": "Not found"}, 404)
 
     def do_POST(self):
+        if not self._check_write_auth():
+            return
         path = urllib.parse.urlparse(self.path).path
         if path == "/api/connect":
             set_sysproxy(False)
@@ -2017,6 +2111,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json({"error": "Not found"}, 404)
 
     def do_PUT(self):
+        if not self._check_write_auth():
+            return
         path = urllib.parse.urlparse(self.path).path
         if path.startswith("/api/proxies/"):
             group = path[len("/api/proxies/") :]
@@ -2037,6 +2133,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json({"error": "Not found"}, 404)
 
     def do_PATCH(self):
+        if not self._check_write_auth():
+            return
         path = urllib.parse.urlparse(self.path).path
         if path == "/api/mode":
             body = self._read_json()

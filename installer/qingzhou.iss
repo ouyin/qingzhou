@@ -57,12 +57,24 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent runascurrentuser
 
 [Code]
+procedure ResetLocalSysProxy();
+var
+  ProxyServer: String;
+begin
+  if RegQueryStringValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Internet Settings', 'ProxyServer', ProxyServer) then
+  begin
+    if Pos('127.0.0.1:', ProxyServer) = 1 then
+      RegWriteDWordValue(HKEY_CURRENT_USER, 'Software\Microsoft\Windows\CurrentVersion\Internet Settings', 'ProxyEnable', 0);
+  end;
+end;
+
 procedure StopRunningProcesses();
 var
   ResultCode: Integer;
 begin
+  // /T 同时结束 Qingzhou.exe 启动的子进程（含自身 mihomo.exe），不误杀其他代理客户端的 mihomo.exe
   Exec('taskkill.exe', '/F /T /IM Qingzhou.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec('taskkill.exe', '/F /T /IM mihomo.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  ResetLocalSysProxy();
 end;
 
 function InitializeSetup(): Boolean;

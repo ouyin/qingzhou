@@ -25,7 +25,7 @@ from pathlib import Path
 # 轻舟 — 独立极简智能代理客户端后端（零第三方依赖）
 # ==============================================================================
 APP_NAME = "轻舟"
-APP_VERSION = "1.4.4"
+APP_VERSION = "1.4.5"
 IS_FROZEN = getattr(sys, "frozen", False)
 BASE_DIR = Path(sys.executable).resolve().parent if IS_FROZEN else Path(__file__).resolve().parent
 RES_DIR = Path(getattr(sys, "_MEIPASS", BASE_DIR)) if IS_FROZEN else BASE_DIR
@@ -55,6 +55,7 @@ RULES_FILE = CONFIG_DIR / "custom_rules.json"
 PREFS_FILE = CONFIG_DIR / "user_prefs.json"
 LOG_FILE = CONFIG_DIR / "mihomo.log"
 PID_FILE = CONFIG_DIR / "mihomo.pid"
+PORT_FILE = CONFIG_DIR / "web_port.txt"
 UI_FILE = RES_DIR / "ui" / "index.html"
 ICON_FILE = RES_DIR / "ui" / "qingzhou.ico"
 AUTOSTART_NAME = "Qingzhou"
@@ -542,17 +543,19 @@ def relaunch_as_admin(enable_tun_after: bool = False) -> dict:
             prefs["pending_tun_on"] = True
             save_prefs(prefs)
         exe, args = _launch_target()
-        stop_core()
-        kill_stale_mihomo()
-        rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, args or None, str(BASE_DIR), 1)
+        elevated_args = f"{args} --elevated-relaunch".strip() if args else "--elevated-relaunch"
+        # 先申请提权，用户点「否」或取消时绝不中断当前内核连接或关闭软件
+        rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, elevated_args, str(BASE_DIR), 1)
         if rc > 32:
-            threading.Timer(0.3, shutdown_all).start()
+            # 立即释放单实例 Mutex，并短暂延迟后关闭旧进程让位给新提权进程
+            _release_single_instance_mutex()
+            threading.Timer(0.15, shutdown_all).start()
             return {"ok": True}
         if enable_tun_after:
             prefs = load_prefs()
             prefs["pending_tun_on"] = False
             save_prefs(prefs)
-        return {"ok": False, "error": "未授予管理员权限"}
+        return {"ok": False, "error": "已取消管理员授权，当前连接保持不变"}
     except Exception as e:
         return {"ok": False, "error": str(e)}
 
@@ -1148,6 +1151,29 @@ def cleanup_bad_geoip():
             pass
 
 
+def _sanitize_non_admin_tun_config() -> None:
+    """非管理员状态下，若订阅自带 tun.enable: true，启动前自动关闭以避免无权限报错。"""
+    if is_admin() or not CONFIG_FILE.exists():
+        return
+    try:
+        text = CONFIG_FILE.read_text(encoding="utf-8", errors="replace")
+        lines = text.splitlines(keepends=True)
+        in_tun = False
+        changed = False
+        for i, line in enumerate(lines):
+            stripped = line.strip()
+            if not line.startswith((" ", "\t")) and stripped and not stripped.startswith("#"):
+                in_tun = stripped.startswith("tun:")
+                continue
+            if in_tun and re.match(r"^\s+enable\s*:\s*true\b", line, re.IGNORECASE):
+                lines[i] = re.sub(r"(enable\s*:\s*)true\b", r"\1false", line, count=1, flags=re.IGNORECASE)
+                changed = True
+        if changed:
+            CONFIG_FILE.write_text("".join(lines), encoding="utf-8")
+    except Exception:
+        pass
+
+
 def start_core() -> dict:
     global core_proc, core_log_handle, core_start_ts, MIHOMO_PORT, MIHOMO_API
     with core_lock:
@@ -1157,6 +1183,7 @@ def start_core() -> dict:
             return {"ok": False, "error": f"未找到内核文件：{CORE_EXE}"}
         if not CONFIG_FILE.exists():
             return {"ok": False, "need_subscription": True, "error": "尚未导入订阅，请先前往「订阅与规则」粘贴订阅链接"}
+        _sanitize_non_admin_tun_config()
         kill_stale_mihomo()
         cleanup_bad_geoip()
         if not _is_port_free(MIHOMO_HOST, MIHOMO_PORT):
@@ -1573,8 +1600,15 @@ def _focus_existing_window() -> bool:
                 return True
             buf = ctypes.create_unicode_buffer(length + 1)
             user32.GetWindowTextW(hwnd, buf, length + 1)
-            title = buf.value.strip()
-            if title == APP_NAME or title == "轻舟" or title == "轻舟 QingZhou":
+            title = buf.value.replace("\u200b", "").strip()
+            if (
+                title == APP_NAME
+                or title == "轻舟"
+                or title == "轻舟 QingZhou"
+                or title.startswith("轻舟 - ")
+                or title.startswith("轻舟 — ")
+                or title.startswith("轻舟 QingZhou")
+            ):
                 matched.append(hwnd)
                 return False
             return True
@@ -1838,6 +1872,8 @@ def _start_tray_icon(url: str):
 
 def shutdown_all():
     _stop_tray_icon()
+    _clear_running_web_port()
+    _release_single_instance_mutex()
     _save_traffic_stats()
     set_sysproxy(False)
     stop_core()
@@ -2405,6 +2441,72 @@ def _is_existing_qingzhou(port: int) -> bool:
         return False
 
 
+_instance_mutex = None
+
+
+def _acquire_single_instance_mutex() -> bool:
+    """使用 Windows 命名 Mutex 保证全局仅运行一个轻舟实例。"""
+    global _instance_mutex
+    if not _is_windows():
+        return True
+    if _instance_mutex:
+        return True
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
+        kernel32.CreateMutexW.restype = ctypes.c_void_p
+        handle = kernel32.CreateMutexW(None, 0, "Local\\QingzhouSingleInstanceMutex")
+        err = ctypes.get_last_error()
+        if not handle:
+            return True
+        if err == 183:  # ERROR_ALREADY_EXISTS
+            try:
+                kernel32.CloseHandle(handle)
+            except Exception:
+                pass
+            return False
+        _instance_mutex = handle
+        return True
+    except Exception:
+        return True
+
+
+def _release_single_instance_mutex() -> None:
+    global _instance_mutex
+    if _instance_mutex and _is_windows():
+        try:
+            ctypes.windll.kernel32.CloseHandle(_instance_mutex)
+        except Exception:
+            pass
+    _instance_mutex = None
+
+
+def _save_running_web_port(port: int) -> None:
+    try:
+        PORT_FILE.parent.mkdir(parents=True, exist_ok=True)
+        PORT_FILE.write_text(str(port), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _read_running_web_port() -> int:
+    try:
+        val = int(PORT_FILE.read_text(encoding="utf-8").strip())
+        if 1 <= val <= 65535:
+            return val
+    except Exception:
+        pass
+    return WEB_PORT
+
+
+def _clear_running_web_port() -> None:
+    try:
+        if PORT_FILE.exists():
+            PORT_FILE.unlink()
+    except Exception:
+        pass
+
+
 def main():
     global server_ref, WEB_PORT
     if "--install" in sys.argv:
@@ -2415,25 +2517,37 @@ def main():
         res = remove_shortcuts()
         print(json.dumps(res, ensure_ascii=False))
         return
-    # 如果后台已经在运行（比如之前只点了 X 关闭窗口），直接唤起界面，不弹任何提权确认框
+
+    elevated_relaunch = "--elevated-relaunch" in sys.argv
+    if elevated_relaunch:
+        # 提权重启场景：等待旧进程释放 Mutex 与端口（最多 8 秒），绝不误判为重复打开而退出
+        for _ in range(40):
+            has_mutex = _acquire_single_instance_mutex()
+            if has_mutex and _is_port_free(WEB_HOST, WEB_PORT):
+                break
+            time.sleep(0.2)
+    else:
+        # 普通启动：严格单实例检查，已有实例时只唤起窗口并退出，不产生第二个任务栏/托盘图标
+        if not _acquire_single_instance_mutex():
+            for _ in range(6):
+                if _focus_existing_window():
+                    return
+                time.sleep(0.25)
+            running_port = _read_running_web_port()
+            open_desktop_window("http://" + f"{WEB_HOST}:{running_port}")
+            return
+
+    # 如果端口仍被已有轻舟占用，直接唤起界面；若是其他软件占用则顺延空闲端口
     if not _is_port_free(WEB_HOST, WEB_PORT):
-        if _is_existing_qingzhou(WEB_PORT):
+        if not elevated_relaunch and _is_existing_qingzhou(WEB_PORT):
             open_desktop_window("http://" + f"{WEB_HOST}:{WEB_PORT}")
             return
         WEB_PORT = _find_free_port(WEB_HOST, WEB_PORT + 1)
     url = "http://" + f"{WEB_HOST}:{WEB_PORT}"
-    if _is_windows() and not is_admin() and not IS_FROZEN and "--no-elevate" not in sys.argv:
-        try:
-            pyw = _pythonw_exe()
-            script = str(Path(__file__).resolve())
-            extra = " ".join(f'"{a}"' for a in sys.argv[1:])
-            args = f'"{script}"' + (f" {extra}" if extra else "")
-            rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", pyw, args, str(BASE_DIR), 0)
-            if rc > 32:
-                return
-        except Exception:
-            pass
-    CORE_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        CORE_DIR.mkdir(parents=True, exist_ok=True)
+    except Exception:
+        pass
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     try:
         ensure_xidu_icon()
@@ -2443,13 +2557,14 @@ def main():
     try:
         server = ThreadingHTTPServer((WEB_HOST, WEB_PORT), Handler)
     except OSError:
-        if _is_existing_qingzhou(WEB_PORT):
+        if not elevated_relaunch and _is_existing_qingzhou(WEB_PORT):
             open_desktop_window(url)
             return
         WEB_PORT = _find_free_port(WEB_HOST, WEB_PORT + 1)
         url = "http://" + f"{WEB_HOST}:{WEB_PORT}"
         server = ThreadingHTTPServer((WEB_HOST, WEB_PORT), Handler)
     server_ref = server
+    _save_running_web_port(WEB_PORT)
     _start_tray_icon(url)
     threading.Thread(target=_traffic_collector_loop, daemon=True).start()
     threading.Timer(0.6, _auto_connect_on_boot).start()
@@ -2465,6 +2580,8 @@ def main():
             pass
     finally:
         _stop_tray_icon()
+        _clear_running_web_port()
+        _release_single_instance_mutex()
         _save_traffic_stats()
         set_sysproxy(False)
         stop_core()

@@ -891,13 +891,16 @@
         const r = await api("/api/tun", { method: "POST", body: JSON.stringify({ enable: next }) });
         if (!r.ok) {
           if (r.need_admin) {
-            showToast("正在请求管理员权限并开启虚拟网卡...");
+            const ok = confirm("开启虚拟网卡 (TUN) 需要管理员权限，轻舟将以管理员身份重启并自动开启 TUN。\n\n日常上网直接开启左侧「系统代理」即可，无需管理员权限。\n\n是否现在提权重启？");
+            if (!ok) return showToast("已取消，继续使用当前模式");
+            showToast("请在弹出的系统窗口中点击「是」授予管理员权限...");
             const ra = await api("/api/relaunch-admin", { method: "POST", body: JSON.stringify({ enable_tun: true }) });
             if (ra && ra.ok) {
-              setTimeout(() => window.close(), 500);
+              showToast("已授权，正在以管理员身份重启轻舟...");
+              setTimeout(() => window.close(), 800);
               return;
             }
-            return showToast((ra && ra.error) || "未授予管理员权限", true);
+            return showToast((ra && ra.error) || "未授予管理员权限，当前连接保持不变", true);
           }
           return showToast(r.error || "开启失败", true);
         }
@@ -930,7 +933,7 @@
       const bTun = document.getElementById("btnToggleTun");
       bTun.textContent = tunOn ? "已开启" : "已关闭";
       bTun.className = "btn" + (tunOn ? " primary" : "");
-      document.getElementById("tunDesc").textContent = "全局接管所有软件、游戏与命令行（默认关闭）";
+      document.getElementById("tunDesc").textContent = "全局接管所有软件、游戏与命令行（开启需管理员权限，日常用系统代理即可）";
       document.getElementById("heroMode").textContent = { rule: "规则", global: "全局", direct: "直连" }[state.mode] || state.mode;
       document.getElementById("heroUp").textContent = fmtUp(state.uptime_sec);
       const btn = document.getElementById("btnConnect");

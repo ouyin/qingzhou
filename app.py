@@ -21,11 +21,27 @@ from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+try:
+    import pet as desktop_pet
+except Exception:
+    desktop_pet = None
+
 # ==============================================================================
 # 轻舟 — 独立极简智能代理客户端后端（零第三方依赖）
 # ==============================================================================
 APP_NAME = "轻舟"
-APP_VERSION = "1.4.5"
+APP_VERSION = "1.4.10"
+VALID_UI_STYLES = ("anime", "xianxia", "apocalypse", "cyberpunk", "minimal")
+REGION_KEYWORDS = {
+    "香港": ("香港", "HK", "Hong Kong", "HongKong"),
+    "日本": ("日本", "JP", "Japan", "东京", "大阪"),
+    "新加坡": ("新加坡", "SG", "Singapore", "狮城"),
+    "台湾": ("台湾", "TW", "Taiwan", "台北"),
+    "美国": ("美国", "US", "United States", "洛杉矶", "硅谷", "西雅图"),
+    "韩国": ("韩国", "KR", "Korea", "首尔"),
+    "英国": ("英国", "UK", "United Kingdom", "伦敦"),
+    "自动": (),
+}
 IS_FROZEN = getattr(sys, "frozen", False)
 BASE_DIR = Path(sys.executable).resolve().parent if IS_FROZEN else Path(__file__).resolve().parent
 RES_DIR = Path(getattr(sys, "_MEIPASS", BASE_DIR)) if IS_FROZEN else BASE_DIR
@@ -58,6 +74,8 @@ PID_FILE = CONFIG_DIR / "mihomo.pid"
 PORT_FILE = CONFIG_DIR / "web_port.txt"
 UI_FILE = RES_DIR / "ui" / "index.html"
 ICON_FILE = RES_DIR / "ui" / "qingzhou.ico"
+PET_HAPPY_FILE = RES_DIR / "ui" / "pet" / "pet_happy.png"
+PET_SLEEP_FILE = RES_DIR / "ui" / "pet" / "pet_sleep.png"
 AUTOSTART_NAME = "Qingzhou"
 LEGACY_AUTOSTART_NAME = "QingZhouProxy"
 
@@ -289,13 +307,25 @@ def _is_group_type(t: str) -> bool:
     return t in ("Selector", "URLTest", "Fallback", "LoadBalance")
 
 
+_prefs_lock = threading.Lock()
+_prefs_cache: dict | None = None
+
+
 def load_prefs() -> dict:
-    data = _load_json(PREFS_FILE, {})
-    return data if isinstance(data, dict) else {}
+    global _prefs_cache
+    with _prefs_lock:
+        if _prefs_cache is None:
+            data = _load_json(PREFS_FILE, {})
+            _prefs_cache = data if isinstance(data, dict) else {}
+        return dict(_prefs_cache)
 
 
 def save_prefs(prefs: dict):
-    _save_json(PREFS_FILE, prefs)
+    global _prefs_cache
+    clean = dict(prefs) if isinstance(prefs, dict) else {}
+    with _prefs_lock:
+        _prefs_cache = clean
+    _save_json(PREFS_FILE, clean)
 
 
 def _png_chunk(tag: bytes, data: bytes) -> bytes:
@@ -574,6 +604,11 @@ def get_settings_info() -> dict:
         "ok": True,
         "autostart": get_autostart(),
         "auto_connect": bool(prefs.get("auto_connect", False)),
+        "pet_enabled": bool(prefs.get("pet_enabled", True)),
+        "pet_size": int(prefs.get("pet_size", 184)),
+        "ui_style": prefs.get("ui_style", "anime"),
+        "lock_ip": bool(prefs.get("lock_ip", True)),
+        "preferred_region": str(prefs.get("preferred_region", "香港") or "香港"),
         "pinned_node": prefs.get("pinned_node", ""),
         "allow_lan": allow_lan,
         "lan_ip": get_lan_ip(force=True),
@@ -584,8 +619,23 @@ def get_settings_info() -> dict:
     }
 
 
+def _match_region_nodes(real_nodes: list[str], region: str) -> list[str]:
+    r = (region or "香港").strip()
+    if r in REGION_KEYWORDS:
+        kws = REGION_KEYWORDS[r]
+    else:
+        kws = tuple(x.strip() for x in re.split(r"[,，/\s]+", r) if x.strip())
+    if not kws:
+        return list(real_nodes)
+    low_kws = tuple(k.lower() for k in kws)
+    return [c for c in real_nodes if any(k in c.lower() for k in low_kws)]
+
+
 def enforce_pinned_hk_node(force_hk: bool = False) -> dict:
-    """锁定固定香港节点（或用户手动指定的节点），禁止自动跳 IP。"""
+    """按用户配置锁定固定节点（默认锁定首选地区或上次手动选中的节点），关闭锁定时跳过。"""
+    prefs = load_prefs()
+    if not prefs.get("lock_ip", True):
+        return {"ok": True, "skipped": True, "node": "", "reason": "已关闭固定节点锁定"}
     if not is_api_online():
         return {"ok": False, "error": "内核未运行"}
     try:
@@ -601,15 +651,15 @@ def enforce_pinned_hk_node(force_hk: bool = False) -> dict:
         gname, ginfo = groups[0]
         candidates = ginfo.get("all") or []
         real_nodes = [c for c in candidates if not _is_group_type(proxies.get(c, {}).get("type", ""))]
-        prefs = load_prefs()
         pinned = prefs.get("pinned_node", "")
+        region = str(prefs.get("preferred_region", "香港") or "香港").strip()
 
         target = None
         if not force_hk and pinned and pinned in real_nodes:
             target = pinned
         else:
-            hk_nodes = [c for c in real_nodes if any(k in c for k in ("香港", "HK", "Hong Kong"))]
-            target = hk_nodes[0] if hk_nodes else (real_nodes[0] if real_nodes else None)
+            matched = _match_region_nodes(real_nodes, region)
+            target = matched[0] if matched else (real_nodes[0] if real_nodes else None)
 
         if not target:
             return {"ok": False, "error": "未找到可用的固定节点"}
@@ -617,11 +667,33 @@ def enforce_pinned_hk_node(force_hk: bool = False) -> dict:
         if ginfo.get("now") != target:
             mihomo_request("PUT", f"/proxies/{urllib.parse.quote(gname, safe='')}", {"name": target}, timeout=3)
         prefs["pinned_node"] = target
-        prefs["lock_ip"] = True
         save_prefs(prefs)
-        return {"ok": True, "group": gname, "node": target}
+        return {"ok": True, "group": gname, "node": target, "region": region}
     except Exception as e:
         return {"ok": False, "error": str(e)}
+
+
+def set_lock_node_config(lock_ip=None, preferred_region=None, reset_pinned: bool = False) -> dict:
+    prefs = load_prefs()
+    if lock_ip is not None:
+        prefs["lock_ip"] = bool(lock_ip)
+    if preferred_region is not None:
+        region = str(preferred_region).strip() or "香港"
+        prefs["preferred_region"] = region
+    if reset_pinned:
+        prefs["pinned_node"] = ""
+    save_prefs(prefs)
+    locked = None
+    if prefs.get("lock_ip", True) and is_api_online():
+        locked = enforce_pinned_hk_node(force_hk=bool(reset_pinned))
+        prefs = load_prefs()
+    return {
+        "ok": True,
+        "lock_ip": bool(prefs.get("lock_ip", True)),
+        "preferred_region": str(prefs.get("preferred_region", "香港") or "香港"),
+        "pinned_node": prefs.get("pinned_node", ""),
+        "locked": locked,
+    }
 
 
 def _get_primary_group_name() -> str:
@@ -1296,7 +1368,10 @@ def apply_scene(scene: str) -> dict:
             mihomo_request("PATCH", "/configs", {"mode": "rule"}, timeout=3)
             lk = enforce_pinned_hk_node(force_hk=False)
             chosen = lk.get("node")
-            desc = f"已切至「日常冲浪」：规则分流 + 锁定稳定节点 {chosen or ''}"
+            if lk.get("skipped"):
+                desc = "已切至「日常冲浪」：规则分流（当前未开启固定节点锁定）"
+            else:
+                desc = f"已切至「日常冲浪」：规则分流 + 锁定稳定节点 {chosen or ''}"
         elif scene == "work":
             mihomo_request("PATCH", "/configs", {"mode": "rule"}, timeout=3)
             preferred = [c for c in candidates if any(k in c for k in ("新加坡", "SG", "日本", "JP"))]
@@ -1741,6 +1816,7 @@ def _start_tray_icon(url: str):
             ID_TOGGLE_CONN = 1002
             ID_TOGGLE_SYSPROXY = 1003
             ID_QUIT = 1004
+            ID_TOGGLE_PET = 1005
 
             user32.DefWindowProcW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
             user32.DefWindowProcW.restype = LRESULT
@@ -1775,9 +1851,11 @@ def _start_tray_icon(url: str):
                     sp_on = bool(get_sysproxy_status().get("enabled"))
                     running = is_core_running() or is_api_online()
                     has_cfg = CONFIG_FILE.exists()
+                    pet_on = bool(desktop_pet and desktop_pet.is_pet_running())
                     user32.AppendMenuW(hmenu, MF_STRING, ID_OPEN, "打开轻舟主界面")
                     user32.AppendMenuW(hmenu, MF_STRING, ID_TOGGLE_CONN, "断开连接" if running else ("立即连接" if has_cfg else "去导入订阅"))
                     user32.AppendMenuW(hmenu, MF_STRING, ID_TOGGLE_SYSPROXY, "关闭系统代理" if sp_on else "开启系统代理")
+                    user32.AppendMenuW(hmenu, MF_STRING, ID_TOGGLE_PET, "隐藏桌面看板娘" if pet_on else "显示桌面看板娘")
                     user32.AppendMenuW(hmenu, MF_SEPARATOR, 0, None)
                     user32.AppendMenuW(hmenu, MF_STRING, ID_QUIT, "安全退出（关闭代理与内核）")
                     pt = wintypes.POINT()
@@ -1802,6 +1880,8 @@ def _start_tray_icon(url: str):
                         threading.Thread(target=_toggle_conn, daemon=True).start()
                     elif cmd == ID_TOGGLE_SYSPROXY:
                         threading.Thread(target=set_sysproxy, args=(not sp_on,), daemon=True).start()
+                    elif cmd == ID_TOGGLE_PET:
+                        threading.Thread(target=set_pet_enabled, args=(not pet_on,), daemon=True).start()
                     elif cmd == ID_QUIT:
                         threading.Thread(target=shutdown_all, daemon=True).start()
                 finally:
@@ -1870,7 +1950,121 @@ def _start_tray_icon(url: str):
     threading.Thread(target=_run, daemon=True).start()
 
 
+_pet_url_ref = [""]
+
+
+def _pet_get_state() -> dict:
+    with stats_lock:
+        down = live_state.get("down", 0)
+        up = live_state.get("up", 0)
+        scene = live_state.get("scene", "daily")
+    prefs = load_prefs()
+    return {
+        "connected": bool(is_core_running() or is_api_online()),
+        "down": down,
+        "up": up,
+        "node": prefs.get("pinned_node", ""),
+        "scene": scene,
+        "style": prefs.get("ui_style", "anime"),
+        "size": int(prefs.get("pet_size", 184)),
+    }
+
+
+def _pet_toggle_conn():
+    url = _pet_url_ref[0] or f"http://{WEB_HOST}:{WEB_PORT}"
+    if is_core_running() or is_api_online():
+        set_sysproxy(False)
+        stop_core()
+    elif not CONFIG_FILE.exists():
+        open_desktop_window(url)
+    else:
+        set_sysproxy(False)
+        r = start_core()
+        if r.get("ok"):
+            enforce_pinned_hk_node(force_hk=False)
+            set_sysproxy(True)
+
+
+def _pet_load_pos():
+    prefs = load_prefs()
+    pos = prefs.get("pet_pos")
+    if isinstance(pos, list) and len(pos) == 2:
+        return pos
+    return None
+
+
+def _pet_save_pos(x: int, y: int):
+    prefs = load_prefs()
+    prefs["pet_pos"] = [int(x), int(y)]
+    save_prefs(prefs)
+
+
+def _start_desktop_pet(url: str = ""):
+    if url:
+        _pet_url_ref[0] = url
+    if not desktop_pet or os.name != "nt":
+        return False
+    target_url = _pet_url_ref[0] or f"http://{WEB_HOST}:{WEB_PORT}"
+    return desktop_pet.start_pet(
+        happy_png=PET_HAPPY_FILE,
+        sleep_png=PET_SLEEP_FILE,
+        get_state_cb=_pet_get_state,
+        on_open_cb=lambda: open_desktop_window(target_url),
+        on_toggle_conn_cb=_pet_toggle_conn,
+        on_scene_cb=lambda sc: apply_scene(sc),
+        on_hide_cb=lambda: set_pet_enabled(False),
+        on_quit_cb=shutdown_all,
+        load_pos_cb=_pet_load_pos,
+        save_pos_cb=_pet_save_pos,
+        pet_dir=RES_DIR / "ui" / "pet",
+        on_size_cb=set_pet_size,
+    )
+
+
+def _stop_desktop_pet():
+    if desktop_pet:
+        try:
+            desktop_pet.stop_pet()
+        except Exception:
+            pass
+
+
+def set_pet_enabled(enable: bool) -> dict:
+    prefs = load_prefs()
+    val = bool(enable)
+    prefs["pet_enabled"] = val
+    save_prefs(prefs)
+    if val:
+        _start_desktop_pet()
+    else:
+        _stop_desktop_pet()
+    return {"ok": True, "pet_enabled": val}
+
+
+def set_pet_size(size) -> dict:
+    try:
+        n = int(round(float(size)))
+    except Exception:
+        n = 184
+    n = max(100, min(280, n))
+    prefs = load_prefs()
+    prefs["pet_size"] = n
+    save_prefs(prefs)
+    return {"ok": True, "pet_size": n}
+
+
+def set_ui_style(style: str) -> dict:
+    s = str(style or "anime").strip().lower()
+    if s not in VALID_UI_STYLES:
+        s = "anime"
+    prefs = load_prefs()
+    prefs["ui_style"] = s
+    save_prefs(prefs)
+    return {"ok": True, "ui_style": s}
+
+
 def shutdown_all():
+    _stop_desktop_pet()
     _stop_tray_icon()
     _clear_running_web_port()
     _release_single_instance_mutex()
@@ -1900,20 +2094,21 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length).decode("utf-8")
         return json.loads(raw) if raw else {}
 
-    def _serve_cached_file(self, p: Path, ctype: str):
+    def _serve_cached_file(self, p: Path, ctype: str, cache_max_age: int = 0):
         st = p.stat()
         etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+        cc = f"public, max-age={cache_max_age}" if cache_max_age > 0 else "no-cache"
         if self.headers.get("If-None-Match") == etag:
             self.send_response(304)
             self.send_header("ETag", etag)
-            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Cache-Control", cc)
             self.end_headers()
             return
         data = p.read_bytes()
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("ETag", etag)
-        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Cache-Control", cc)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -1963,15 +2158,24 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/mascot":
-            for fname, ctype in (
-                ("mascot.webp", "image/webp"),
-                ("mascot.png", "image/png"),
-                ("mascot.jpg", "image/jpeg"),
-                ("mascot.svg", "image/svg+xml"),
-            ):
-                p = RES_DIR / "ui" / fname
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            req_style = (qs.get("style", [""])[0] or load_prefs().get("ui_style", "anime")).strip().lower()
+            search_targets = []
+            if req_style in ("xianxia", "apocalypse", "cyberpunk"):
+                search_targets.extend([
+                    (RES_DIR / "ui" / "themes" / f"mascot_{req_style}.webp", "image/webp"),
+                    (RES_DIR / "ui" / "themes" / f"mascot_{req_style}.png", "image/png"),
+                    (RES_DIR / "ui" / "themes" / f"mascot_{req_style}.jpg", "image/jpeg"),
+                ])
+            search_targets.extend([
+                (RES_DIR / "ui" / "mascot.webp", "image/webp"),
+                (RES_DIR / "ui" / "mascot.png", "image/png"),
+                (RES_DIR / "ui" / "mascot.jpg", "image/jpeg"),
+                (RES_DIR / "ui" / "mascot.svg", "image/svg+xml"),
+            ])
+            for p, ctype in search_targets:
                 if p.exists():
-                    self._serve_cached_file(p, ctype)
+                    self._serve_cached_file(p, ctype, cache_max_age=86400)
                     return
             self.send_response(404)
             self.end_headers()
@@ -1983,17 +2187,31 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/bg":
-            search_targets = [
-                (CONFIG_DIR / "custom_bg.webp", "image/webp"),
-                (CONFIG_DIR / "custom_bg.png", "image/png"),
-                (CONFIG_DIR / "custom_bg.jpg", "image/jpeg"),
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            req_style = (qs.get("style", [""])[0] or load_prefs().get("ui_style", "anime")).strip().lower()
+            use_preset_only = qs.get("preset", ["0"])[0] == "1"
+            search_targets = []
+            if not use_preset_only:
+                search_targets.extend([
+                    (CONFIG_DIR / "custom_bg.webp", "image/webp"),
+                    (CONFIG_DIR / "custom_bg.png", "image/png"),
+                    (CONFIG_DIR / "custom_bg.jpg", "image/jpeg"),
+                ])
+            if req_style in ("xianxia", "apocalypse", "cyberpunk"):
+                search_targets.extend([
+                    (RES_DIR / "ui" / "themes" / f"{req_style}.webp", "image/webp"),
+                    (RES_DIR / "ui" / "themes" / f"{req_style}.png", "image/png"),
+                    (RES_DIR / "ui" / "themes" / f"{req_style}.jpg", "image/jpeg"),
+                ])
+            search_targets.extend([
                 (RES_DIR / "ui" / "bg.webp", "image/webp"),
                 (RES_DIR / "ui" / "bg.png", "image/png"),
                 (RES_DIR / "ui" / "bg.jpg", "image/jpeg"),
-            ]
+            ])
             for p, ctype in search_targets:
                 if p.exists():
-                    self._serve_cached_file(p, ctype)
+                    is_custom = p.parent == CONFIG_DIR
+                    self._serve_cached_file(p, ctype, cache_max_age=0 if is_custom else 86400)
                     return
             self.send_response(404)
             self.end_headers()
@@ -2238,6 +2456,18 @@ class Handler(BaseHTTPRequestHandler):
             body = self._read_json()
             self._send_json(set_sysproxy(bool(body.get("enable", False))))
             return
+        if path == "/api/pet":
+            body = self._read_json()
+            self._send_json(set_pet_enabled(bool(body.get("enable", True))))
+            return
+        if path == "/api/pet/size":
+            body = self._read_json()
+            self._send_json(set_pet_size(body.get("size", 184)))
+            return
+        if path == "/api/style":
+            body = self._read_json()
+            self._send_json(set_ui_style(body.get("style", "anime")))
+            return
         if path == "/api/tun":
             body = self._read_json()
             self._send_json(set_tun(bool(body.get("enable", False))))
@@ -2324,6 +2554,14 @@ class Handler(BaseHTTPRequestHandler):
             save_prefs(prefs)
             self._send_json({"ok": True, "auto_connect": prefs["auto_connect"]})
             return
+        if path == "/api/settings/lock-node":
+            body = self._read_json()
+            self._send_json(set_lock_node_config(
+                lock_ip=body.get("lock_ip", None),
+                preferred_region=body.get("preferred_region", None),
+                reset_pinned=bool(body.get("reset_pinned", False)),
+            ))
+            return
         if path == "/api/settings/install-shortcuts":
             self._send_json(create_shortcuts())
             return
@@ -2383,9 +2621,9 @@ class Handler(BaseHTTPRequestHandler):
                 decoded_group = urllib.parse.unquote(group)
                 if decoded_group == _get_primary_group_name() and node_name not in ("自动选择", "故障转移"):
                     prefs = load_prefs()
-                    prefs["pinned_node"] = node_name
-                    prefs["lock_ip"] = True
-                    save_prefs(prefs)
+                    if prefs.get("lock_ip", True):
+                        prefs["pinned_node"] = node_name
+                        save_prefs(prefs)
                 self._send_json({"ok": True, "pinned_node": node_name})
             except Exception as e:
                 self._send_json({"ok": False, "error": str(e)}, 502)
@@ -2566,6 +2804,9 @@ def main():
     server_ref = server
     _save_running_web_port(WEB_PORT)
     _start_tray_icon(url)
+    _pet_url_ref[0] = url
+    if bool(load_prefs().get("pet_enabled", True)):
+        _start_desktop_pet(url)
     threading.Thread(target=_traffic_collector_loop, daemon=True).start()
     threading.Timer(0.6, _auto_connect_on_boot).start()
     threading.Timer(0.4, lambda: open_desktop_window(url)).start()
@@ -2579,6 +2820,7 @@ def main():
         except Exception:
             pass
     finally:
+        _stop_desktop_pet()
         _stop_tray_icon()
         _clear_running_web_port()
         _release_single_instance_mutex()

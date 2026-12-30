@@ -50,6 +50,134 @@
       --bad-soft: rgba(225, 29, 72, 0.12);
       --shadow: 0 10px 30px rgba(15, 31, 36, 0.08), 0 1px 2px rgba(15, 31, 36, 0.05);
     }
+    /* ---- 风格皮肤引擎（全系明亮通透）：二次元 / 仙侠古风 / 末世废土 / 赛博科技 / 极简办公 ---- */
+    [data-style="xianxia"] {
+      --bg: #f6f1e4;
+      --card: rgba(252, 248, 238, var(--card-alpha));
+      --surface: rgba(250, 244, 230, calc(var(--card-alpha) + 0.02));
+      --hover: rgba(247, 238, 218, calc(var(--card-alpha) + 0.18));
+      --border: rgba(180, 125, 42, 0.36);
+      --text: #2a2115;
+      --muted: #6b5a42;
+      --accent: #b47d2a;
+      --accent-ink: #fffdf7;
+      --accent-soft: rgba(180, 125, 42, 0.15);
+      --ok: #2d7d63;
+      --ok-soft: rgba(45, 125, 99, 0.14);
+      --radius: 14px;
+      --shadow: 0 10px 28px rgba(74, 53, 22, 0.12);
+    }
+    [data-style="xianxia"] .hero-title,
+    [data-style="xianxia"] .brand-text strong,
+    [data-style="xianxia"] .card-hd h3 {
+      font-family: "STKaiti", "KaiTi", "FangSong", "Microsoft YaHei UI", serif;
+      letter-spacing: 1px;
+    }
+    [data-style="xianxia"] .brand-mark {
+      background: linear-gradient(135deg, #d9a441, #2d7d63);
+      color: #fffaf0;
+      box-shadow: 0 6px 16px rgba(180, 125, 42, 0.3);
+    }
+
+    [data-style="apocalypse"] {
+      --bg: #f4ebe0;
+      --card: rgba(253, 246, 236, var(--card-alpha));
+      --surface: rgba(250, 240, 226, calc(var(--card-alpha) + 0.02));
+      --hover: rgba(246, 232, 212, calc(var(--card-alpha) + 0.16));
+      --border: rgba(217, 119, 6, 0.38);
+      --text: #2b1d13;
+      --muted: #70533f;
+      --accent: #c2410c;
+      --accent-ink: #fff7ed;
+      --accent-soft: rgba(194, 65, 12, 0.15);
+      --ok: #4d7c0f;
+      --ok-soft: rgba(77, 124, 15, 0.14);
+      --warn: #d97706;
+      --radius: 10px;
+      --shadow: 0 10px 26px rgba(92, 52, 18, 0.12);
+    }
+    [data-style="apocalypse"] .brand-mark {
+      background: linear-gradient(135deg, #f97316, #c2410c);
+      color: #fff7ed;
+      border-radius: 8px;
+      box-shadow: 0 6px 16px rgba(234, 88, 12, 0.3);
+    }
+    [data-style="apocalypse"] body::after {
+      background: linear-gradient(180deg, rgba(255, 248, 238, 0.08), rgba(255, 237, 213, 0.18));
+    }
+
+    [data-style="cyberpunk"] {
+      --bg: #eaf4ff;
+      --card: rgba(244, 249, 255, var(--card-alpha));
+      --surface: rgba(236, 245, 255, calc(var(--card-alpha) + 0.04));
+      --hover: rgba(226, 240, 255, calc(var(--card-alpha) + 0.18));
+      --border: rgba(56, 189, 248, 0.45);
+      --text: #0b1b34;
+      --muted: #476282;
+      --accent: #0284c7;
+      --accent-ink: #ffffff;
+      --accent-soft: rgba(14, 165, 233, 0.15);
+      --ok: #059669;
+      --ok-soft: rgba(5, 150, 105, 0.14);
+      --radius: 12px;
+      --shadow: 0 8px 26px rgba(14, 165, 233, 0.14);
+    }
+    [data-style="cyberpunk"] .brand-mark {
+      background: linear-gradient(135deg, #06b6d4, #8b5cf6);
+      color: #ffffff;
+      box-shadow: 0 6px 16px rgba(6, 182, 212, 0.35);
+    }
+    [data-style="cyberpunk"] .card {
+      box-shadow: 0 0 0 1px rgba(139, 92, 246, 0.14), var(--shadow);
+    }
+
+    [data-style="minimal"] body::before { opacity: 0; }
+    [data-style="minimal"] body::after { background: var(--bg); }
+    [data-style="minimal"] {
+      --bg: #f1f5f9;
+      --card: rgba(255, 255, 255, 0.98);
+      --surface: rgba(248, 250, 252, 0.98);
+      --hover: rgba(241, 245, 249, 1);
+      --border: rgba(15, 23, 42, 0.1);
+      --text: #0f172a;
+      --muted: #64748b;
+      --accent: #0284c7;
+      --accent-ink: #ffffff;
+      --radius: 14px;
+      --shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+    }
+
+    .style-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));
+      gap: 10px;
+    }
+    .style-card {
+      cursor: pointer;
+      padding: 12px;
+      border-radius: 14px;
+      border: 1.5px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      text-align: left;
+      transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .style-card:hover { transform: translateY(-2px); border-color: var(--accent); }
+    .style-card.active {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px var(--accent-soft);
+      background: var(--hover);
+    }
+    .style-swatch {
+      height: 36px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+    }
+    .style-card strong { font-size: 13.5px; }
+    .style-card span { font-size: 11.5px; color: var(--muted); }
     * { box-sizing: border-box; }
     html { background: var(--bg); }
     body {
@@ -68,6 +196,8 @@
       z-index: 0;
       background: var(--bg-url) center 20% / cover no-repeat;
       pointer-events: none;
+      transform: translateZ(0);
+      will-change: opacity;
     }
     body::after {
       content: "";
@@ -403,8 +533,7 @@
       </div>
 
       <div class="sidebar-bottom">
-        <button class="icon-btn" id="btnTheme" title="深色/浅色切换"><span>◐</span><span class="btn-lbl">主题</span></button>
-        <button class="icon-btn" id="btnQuit" title="安全退出（自动关闭代理与内核）" style="color:var(--bad);"><span>⏻</span><span class="btn-lbl">退出</span></button>
+        <button class="icon-btn" id="btnQuit" title="安全退出（自动关闭代理与内核）" style="color:var(--bad);width:100%;justify-content:center;"><span>⏻</span><span class="btn-lbl">安全退出</span></button>
       </div>
     </aside>
 
@@ -594,7 +723,7 @@
             <button class="btn xs" id="btnToggleAutoStart">关闭</button>
           </div>
           <div class="doc-item" style="flex-direction:row;align-items:center;justify-content:space-between;gap:10px;">
-            <div><div class="dn">启动自动连接</div><div class="dd">打开后自动连上并锁定香港节点</div></div>
+            <div><div class="dn">启动自动连接</div><div class="dd">打开后自动连接代理内核</div></div>
             <button class="btn xs" id="btnToggleAutoConnect">关闭</button>
           </div>
           <div class="doc-item" style="flex-direction:row;align-items:center;justify-content:space-between;gap:10px;">
@@ -604,6 +733,25 @@
           <div class="doc-item" style="flex-direction:row;align-items:center;justify-content:space-between;gap:10px;">
             <div><div class="dn">桌面与开始菜单图标</div><div class="dd" id="shortcutTxt">生成专属青玉波纹快捷方式</div></div>
             <button class="btn xs primary" id="btnInstallShortcuts">创建图标</button>
+          </div>
+          <div class="doc-item" style="grid-column:1/-1;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+            <div>
+              <div class="dn">固定节点锁定保护</div>
+              <div class="dd" id="lockIpDescTxt">开启后自动锁定首选地区或上次选中的节点，防止自动跳 IP；关闭后完全自由切换</div>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <select id="selPrefRegion" style="height:30px;padding:0 10px;border-radius:9px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:12.5px;outline:none;cursor:pointer;">
+                <option value="香港">优先香港</option>
+                <option value="日本">优先日本</option>
+                <option value="新加坡">优先新加坡</option>
+                <option value="台湾">优先台湾</option>
+                <option value="美国">优先美国</option>
+                <option value="韩国">优先韩国</option>
+                <option value="英国">优先英国</option>
+                <option value="自动">不限地区（首个节点）</option>
+              </select>
+              <button class="btn xs" id="btnToggleLockIp">已开启</button>
+            </div>
           </div>
           <div class="doc-item" style="grid-column:1/-1;flex-direction:column;align-items:stretch;gap:10px;">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
@@ -629,6 +777,56 @@
     </section>
 
     <section id="page-appearance" class="page">
+      <div class="card">
+        <div class="card-hd"><h3>视觉风格主题</h3><span class="sub" id="styleCurTxt">当前：二次元</span></div>
+        <div class="style-grid" id="styleGrid">
+          <button class="style-card active" data-style="anime">
+            <div class="style-swatch" style="background:linear-gradient(135deg,#2dd4bf,#0d9488,#f0fdfa);"></div>
+            <strong>二次元</strong>
+            <span>清透青玉 · 招牌看板娘</span>
+          </button>
+          <button class="style-card" data-style="xianxia">
+            <div class="style-swatch" style="background:linear-gradient(135deg,#d9a441,#2d7d63,#f6f1e4);"></div>
+            <strong>仙侠古风</strong>
+            <span>云海仙子 · 鎏金宣纸</span>
+          </button>
+          <button class="style-card" data-style="apocalypse">
+            <div class="style-swatch" style="background:linear-gradient(135deg,#f97316,#d97706,#fef3c7);"></div>
+            <strong>末世废土</strong>
+            <span>荒原少女 · 暖阳琥珀</span>
+          </button>
+          <button class="style-card" data-style="cyberpunk">
+            <div class="style-swatch" style="background:linear-gradient(135deg,#06b6d4,#8b5cf6,#e0f2fe);"></div>
+            <strong>赛博科技</strong>
+            <span>未来都市 · 冰蓝光效</span>
+          </button>
+          <button class="style-card" data-style="minimal">
+            <div class="style-swatch" style="background:linear-gradient(135deg,#e2e8f0,#cbd5e1,#f8fafc);"></div>
+            <strong>极简办公</strong>
+            <span>纯净明亮 · 专注无干扰</span>
+          </button>
+        </div>
+        <div class="sub" style="margin-top:10px;">切换风格会自动同步界面配色、同风格二次元看板娘壁纸与头像，以及桌面看板娘的专属立绘、气泡配色与台词。</div>
+      </div>
+
+      <div class="card">
+        <div class="card-hd"><h3>桌面看板娘（桌宠）</h3><button class="btn xs primary" id="btnTogglePet">已开启</button></div>
+        <div style="font-size:13.5px;font-weight:600;margin-bottom:4px;">多风格专属 Q 版看板娘 · 零第三方依赖</div>
+        <div class="sub">自动匹配当前主题专属立绘（二次元 / 仙侠御剑 / 末世电台 / 赛博霓虹）；支持左键拖拽、单击网速气泡、双击唤起主界面、右键快捷菜单。</div>
+        <div style="margin-top:14px;max-width:460px;">
+          <div class="row" style="justify-content:space-between;margin-bottom:6px;">
+            <span style="font-size:13px;font-weight:600;">桌宠大小</span>
+            <div class="row" style="gap:6px;">
+              <span class="sub" id="petSizeVal">184px</span>
+              <button class="btn xs" data-pet-size="130">小</button>
+              <button class="btn xs" data-pet-size="184">中</button>
+              <button class="btn xs" data-pet-size="240">大</button>
+            </div>
+          </div>
+          <input type="range" id="rngPetSize" class="qz-slider" min="100" max="280" step="4" value="184" />
+        </div>
+      </div>
+
       <div class="card">
         <div class="card-hd"><h3>卡片透明度与磨砂效果</h3><button class="btn xs" id="btnResetAppearance">恢复默认</button></div>
         <div style="display:flex;flex-direction:column;gap:16px;max-width:460px;">
@@ -726,8 +924,58 @@
       } catch {}
     }
 
-    function refreshBgImage() {
-      document.documentElement.style.setProperty("--bg-url", `url('/api/bg?t=${Date.now()}')`);
+    const STYLE_LABELS = { anime: "二次元", xianxia: "仙侠古风", apocalypse: "末世废土", cyberpunk: "赛博科技", minimal: "极简办公" };
+    let curStyle = localStorage.getItem("qz_style") || "anime";
+    let customBgVer = 0;
+    let _lastAppliedBgKey = "";
+    let _lastAppliedMascotStyle = "";
+    let _styleSaveTimer = null;
+    const _preloadedAssets = [];
+
+    function preloadThemeAssets() {
+      for (const st of ["anime", "xianxia", "apocalypse", "cyberpunk"]) {
+        const bg = new Image();
+        bg.decoding = "async";
+        bg.src = `/api/bg?style=${st}&v=${customBgVer}`;
+        const av = new Image();
+        av.decoding = "async";
+        av.src = `/api/mascot?style=${st}`;
+        _preloadedAssets.push(bg, av);
+      }
+    }
+    setTimeout(preloadThemeAssets, 1200);
+
+    function refreshBgImage(styleOverride = null, forceBust = false) {
+      if (forceBust) customBgVer += 1;
+      const st = styleOverride || curStyle || "anime";
+      if (st === "minimal") {
+        if (_lastAppliedBgKey !== "minimal") {
+          _lastAppliedBgKey = "minimal";
+          document.documentElement.style.setProperty("--bg-url", "none");
+        }
+        return;
+      }
+      const key = `${st}:${customBgVer}`;
+      if (!forceBust && _lastAppliedBgKey === key) return;
+      _lastAppliedBgKey = key;
+      document.documentElement.style.setProperty("--bg-url", `url('/api/bg?style=${encodeURIComponent(st)}&v=${customBgVer}')`);
+    }
+
+    function applyStyleUI(style) {
+      const s = STYLE_LABELS[style] ? style : "anime";
+      curStyle = s;
+      document.documentElement.setAttribute("data-theme", "light");
+      document.documentElement.setAttribute("data-style", s);
+      localStorage.setItem("qz_style", s);
+      document.querySelectorAll("#styleGrid .style-card").forEach(c => c.classList.toggle("active", c.dataset.style === s));
+      const lbl = document.getElementById("styleCurTxt");
+      if (lbl) lbl.textContent = `当前：${STYLE_LABELS[s]}`;
+      const mascotImg = document.querySelector(".hero-mascot img");
+      if (mascotImg && _lastAppliedMascotStyle !== s) {
+        _lastAppliedMascotStyle = s;
+        mascotImg.src = `/api/mascot?style=${encodeURIComponent(s)}`;
+      }
+      refreshBgImage(s);
     }
 
     function go(page, focusSub = false) {
@@ -746,7 +994,7 @@
           }, 60);
         }
       }
-      if (page === "appearance") loadBgInfo();
+      if (page === "appearance") { loadBgInfo(); loadSettings(); }
     }
 
     function guideToSubscription(msg = "请先粘贴 Clash / Mihomo 订阅链接并点击「导入并更新」") {
@@ -755,10 +1003,20 @@
     }
 
     document.querySelectorAll(".nav-pill[data-page]").forEach(b => b.addEventListener("click", () => go(b.dataset.page)));
-    const savedTheme = localStorage.getItem("qz_theme");
-    if (savedTheme === "dark" || savedTheme === "light") {
-      document.documentElement.setAttribute("data-theme", savedTheme);
-    }
+    localStorage.removeItem("qz_theme");
+    document.documentElement.setAttribute("data-theme", "light");
+    applyStyleUI(curStyle);
+    document.querySelectorAll("#styleGrid .style-card").forEach(btn => btn.addEventListener("click", () => {
+      const s = btn.dataset.style || "anime";
+      if (s === curStyle) return;
+      applyStyleUI(s);
+      clearTimeout(_styleSaveTimer);
+      _styleSaveTimer = setTimeout(async () => {
+        const r = await api("/api/style", { method: "POST", body: JSON.stringify({ style: s }) });
+        if (!r || !r.ok) return showToast("风格保存失败", true);
+        showToast(`已切换为「${STYLE_LABELS[s] || s}」风格`);
+      }, 250);
+    }));
     const savedAlpha = localStorage.getItem("qz_card_alpha");
     const savedBlur = localStorage.getItem("qz_card_blur");
     applyAppearance(savedAlpha !== null ? Number(savedAlpha) : 42, savedBlur !== null ? Number(savedBlur) : 6);
@@ -799,7 +1057,7 @@
         });
         e.target.value = "";
         if (!r || !r.ok) return showToast((r && r.error) || "上传失败", true);
-        refreshBgImage();
+        refreshBgImage(null, true);
         loadBgInfo();
         showToast("背景图已更换");
       };
@@ -808,14 +1066,9 @@
     document.getElementById("btnResetBg").addEventListener("click", async () => {
       const r = await api("/api/bg/reset", { method: "POST" });
       if (!r || !r.ok) return showToast((r && r.error) || "恢复失败", true);
-      refreshBgImage();
+      refreshBgImage(null, true);
       loadBgInfo();
       showToast("已恢复默认背景图");
-    });
-    document.getElementById("btnTheme").addEventListener("click", () => {
-      const cur = document.documentElement.getAttribute("data-theme") === "light" ? "dark" : "light";
-      document.documentElement.setAttribute("data-theme", cur);
-      localStorage.setItem("qz_theme", cur);
     });
     document.getElementById("btnQuit").addEventListener("click", async () => {
       await api("/api/quit", { method: "POST" });
@@ -1269,7 +1522,7 @@
       loadProxies();
     }
 
-    let curSettings = { autostart: false, auto_connect: false, allow_lan: false };
+    let curSettings = { autostart: false, auto_connect: false, allow_lan: false, pet_enabled: true };
     async function loadSettings() {
       let s;
       try { s = await api("/api/settings"); } catch { return; }
@@ -1277,16 +1530,37 @@
       curSettings = s;
       const setBtn = (id, on) => {
         const b = document.getElementById(id);
+        if (!b) return;
         b.textContent = on ? "已开启" : "已关闭";
         b.className = "btn xs" + (on ? " primary" : "");
       };
       setBtn("btnToggleAutoStart", !!s.autostart);
       setBtn("btnToggleAutoConnect", !!s.auto_connect);
       setBtn("btnToggleLan", !!s.allow_lan);
+      setBtn("btnTogglePet", s.pet_enabled !== false);
+      const lockOn = s.lock_ip !== false;
+      const prefRegion = s.preferred_region || "香港";
+      setBtn("btnToggleLockIp", lockOn);
+      const selReg = document.getElementById("selPrefRegion");
+      if (selReg) {
+        selReg.value = Array.from(selReg.options).some(o => o.value === prefRegion) ? prefRegion : "香港";
+        selReg.disabled = !lockOn;
+        selReg.style.opacity = lockOn ? "1" : "0.5";
+      }
+      const psz = Math.min(280, Math.max(100, Number(s.pet_size) || 184));
+      const rngP = document.getElementById("rngPetSize");
+      const valP = document.getElementById("petSizeVal");
+      if (rngP) rngP.value = String(psz);
+      if (valP) valP.textContent = `${psz}px`;
+      if (s.ui_style && STYLE_LABELS[s.ui_style] && s.ui_style !== curStyle) {
+        applyStyleUI(s.ui_style);
+      }
       const pPort = s.proxy_port || 7890;
       document.getElementById("lanAddrTxt").textContent = s.allow_lan ? `局域网地址：${s.lan_ip}:${pPort}` : `允许手机/平板连入 ${pPort}`;
       document.getElementById("shortcutTxt").textContent = s.shortcut_exists ? "桌面图标已就绪（可重新覆盖）" : "生成专属青玉波纹快捷方式";
-      document.getElementById("setPinTxt").textContent = s.pinned_node ? `已锁定：${s.pinned_node}` : "IP 锁定保护";
+      document.getElementById("setPinTxt").textContent = lockOn
+        ? (s.pinned_node ? `已锁定：${s.pinned_node}（默认${prefRegion}）` : `节点锁定：优先${prefRegion}`)
+        : "已关闭节点锁定";
       const upBox = document.getElementById("updateResultBox");
       if (state.version && upBox && upBox.style.display === "none") {
         document.getElementById("updateStatusTxt").textContent = `当前版本 v${state.version} · 点击右侧检查是否有新版本`;
@@ -1309,6 +1583,50 @@
       if (!r.ok) return showToast(r.error || "需先连接内核", true);
       showToast(r.allow_lan ? "已开启局域网共享" : "已关闭局域网共享");
       loadSettings();
+    });
+    document.getElementById("btnTogglePet").addEventListener("click", async () => {
+      const next = !(curSettings.pet_enabled !== false);
+      const r = await api("/api/pet", { method: "POST", body: JSON.stringify({ enable: next }) });
+      if (!r || !r.ok) return showToast((r && r.error) || "切换失败", true);
+      showToast(r.pet_enabled ? "已召唤桌面看板娘~" : "已隐藏桌面看板娘");
+      loadSettings();
+    });
+    let petSizeTimer = null;
+    function updatePetSizeUI(sz, immediate = false) {
+      const n = Math.min(280, Math.max(100, Number(sz) || 184));
+      const rngP = document.getElementById("rngPetSize");
+      const valP = document.getElementById("petSizeVal");
+      if (rngP) rngP.value = String(n);
+      if (valP) valP.textContent = `${n}px`;
+      clearTimeout(petSizeTimer);
+      const send = () => api("/api/pet/size", { method: "POST", body: JSON.stringify({ size: n }) });
+      if (immediate) send();
+      else petSizeTimer = setTimeout(send, 120);
+    }
+    const rngPetEl = document.getElementById("rngPetSize");
+    if (rngPetEl) rngPetEl.addEventListener("input", (e) => updatePetSizeUI(e.target.value, false));
+    document.querySelectorAll("button[data-pet-size]").forEach(b => b.addEventListener("click", () => {
+      updatePetSizeUI(b.dataset.petSize, true);
+      showToast(`桌宠大小已设为 ${b.dataset.petSize}px`);
+    }));
+    document.getElementById("btnToggleLockIp").addEventListener("click", async () => {
+      const next = !(curSettings.lock_ip !== false);
+      const r = await api("/api/settings/lock-node", { method: "POST", body: JSON.stringify({ lock_ip: next }) });
+      if (!r || !r.ok) return showToast((r && r.error) || "设置失败", true);
+      showToast(r.lock_ip ? `已开启节点锁定（优先${r.preferred_region || "香港"}）` : "已关闭固定节点锁定，可自由切换节点");
+      loadSettings();
+    });
+    document.getElementById("selPrefRegion").addEventListener("change", async (e) => {
+      const region = e.target.value || "香港";
+      const r = await api("/api/settings/lock-node", {
+        method: "POST",
+        body: JSON.stringify({ lock_ip: true, preferred_region: region, reset_pinned: true }),
+      });
+      if (!r || !r.ok) return showToast((r && r.error) || "保存失败", true);
+      const nodeTxt = r.pinned_node ? `，已切换至 ${r.pinned_node}` : "";
+      showToast(`默认锁定地区已设为「${region}」${nodeTxt}`);
+      loadSettings();
+      if (curPage === "nodes") loadProxies();
     });
     document.getElementById("btnInstallShortcuts").addEventListener("click", async () => {
       const r = await api("/api/settings/install-shortcuts", { method: "POST" });

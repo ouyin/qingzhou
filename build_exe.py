@@ -83,43 +83,49 @@ def build_zip(src_dir: Path, out_zip: Path) -> None:
                 zf.write(item, item.relative_to(src_dir))
 
 
-def main():
-    ver = os.environ.get("RELEASE_VER") or read_app_version()
-    print(f"[1/4] 检查并安装 PyInstaller（目标版本：{ver}）...")
+def _ensure_pyinstaller(force_upgrade: bool = False) -> int:
+    if not force_upgrade:
+        try:
+            import PyInstaller  # noqa: F401
+            return 0
+        except ImportError:
+            pass
     r = subprocess.run([sys.executable, "-m", "pip", "install", "-U", "pyinstaller"], cwd=BASE_DIR)
-    if r.returncode != 0:
+    return r.returncode
+
+
+def main():
+    args = set(sys.argv[1:])
+    build_only = "--build-only" in args
+    no_pause = "--no-pause" in args or build_only or os.environ.get("CI", "").lower() == "true"
+    force_upgrade = "--upgrade-pyinstaller" in args
+
+    ver = os.environ.get("RELEASE_VER") or read_app_version()
+    print(f"[1/4] 检查 PyInstaller（目标版本：{ver}）...")
+    rc = _ensure_pyinstaller(force_upgrade=force_upgrade)
+    if rc != 0:
         print("\nPyInstaller 安装失败，请检查 Python 和网络。")
-        return r.returncode
+        return rc
 
     core_exe = BASE_DIR / "core" / "mihomo.exe"
     if not core_exe.exists():
         print(f"\n未找到内核文件：{core_exe}")
         return 1
 
-    icon_file = BASE_DIR / "ui" / "qingzhou.ico"
-    version_file = write_version_info(ver)
+    write_version_info(ver)
+    spec_file = BASE_DIR / "qingzhou.spec"
+    if not spec_file.exists():
+        print(f"\n未找到打包配置文件：{spec_file}")
+        return 1
 
-    print("\n[2/4] 开始打包目录版 轻舟（--onedir, 关闭 UPX, 注入版本信息, 不包含个人订阅）...")
+    print("\n[2/4] 开始打包目录版 轻舟（使用 qingzhou.spec，关闭 UPX，注入版本信息，不包含个人订阅）...")
     cmd = [
         sys.executable,
         "-m",
         "PyInstaller",
-        "--onedir",
         "--noconfirm",
         "--clean",
-        "--noconsole",
-        "--noupx",
-        "--name",
-        APP_NAME,
-        "--icon",
-        str(icon_file),
-        "--version-file",
-        str(version_file),
-        "--add-data",
-        f"{BASE_DIR / 'ui'};ui",
-        "--add-data",
-        f"{core_exe};core",
-        str(BASE_DIR / "app.py"),
+        str(spec_file),
     ]
     r = subprocess.run(cmd, cwd=BASE_DIR)
     if r.returncode != 0:
@@ -131,6 +137,10 @@ def main():
     if bundled_config.exists():
         shutil.rmtree(bundled_config)
         print("已移除输出目录中的 config/。")
+
+    if build_only:
+        print(f"\n目录版构建完成：{out_dir}")
+        return 0
 
     print("\n[3/4] 生成便携压缩包...")
     asset_name = f"{APP_SLUG}-Windows-x64-v{ver}.zip"
@@ -145,7 +155,7 @@ def main():
     latest = {
         "schema_version": 1,
         "app": "qingzhou",
-        "display_name": APP_NAME,
+        "display_name": APP_DISPLAY_NAME,
         "version": ver,
         "tag": f"v{ver}",
         "channel": "beta" if "-" in ver else "stable",
@@ -155,7 +165,7 @@ def main():
         "notes": f"轻舟 v{ver} 本地构建包。",
         "release_url": os.environ.get("RELEASE_URL", ""),
         "platforms": {
-            "windows-x86_64": {
+            "windows-x86_64-portable": {
                 "format": "zip",
                 "filename": asset_name,
                 "url": os.environ.get("DOWNLOAD_URL", ""),
@@ -178,6 +188,6 @@ def main():
 
 if __name__ == "__main__":
     code = main()
-    if sys.stdin.isatty():
+    if sys.stdin.isatty() and "--build-only" not in sys.argv and "--no-pause" not in sys.argv and os.environ.get("CI", "").lower() != "true":
         input("\n按回车键关闭窗口...")
     sys.exit(code)

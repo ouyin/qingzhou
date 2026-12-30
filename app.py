@@ -142,7 +142,7 @@ def _get_update_manifest_url() -> str:
     return ""
 
 
-def check_for_update(timeout: float = 5.0) -> dict:
+def check_for_update(timeout: float = 6.0) -> dict:
     manifest_url = _get_update_manifest_url()
     if not manifest_url:
         return {
@@ -152,12 +152,12 @@ def check_for_update(timeout: float = 5.0) -> dict:
             "error": "未配置更新清单地址（请设置环境变量 QINGZHOU_UPDATE_URL 或在 user_prefs.json 中填入 update_url）",
         }
     try:
-        req = urllib.request.Request(
+        raw_text, _hdrs, _via_proxy = _fetch_url_with_fallback(
             manifest_url,
-            headers={"User-Agent": f"Qingzhou/{APP_VERSION}"},
+            {"User-Agent": f"Qingzhou/{APP_VERSION}"},
+            timeout=timeout,
         )
-        with DIRECT_OPENER.open(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+        data = json.loads(raw_text)
         latest_ver = str(data.get("version", "")).strip().lstrip("vV")
         has_update = bool(latest_ver) and _parse_semver(latest_ver) > _parse_semver(APP_VERSION)
         platforms = data.get("platforms") or {}
@@ -1613,7 +1613,218 @@ def open_desktop_window(url: str):
     webbrowser.open(url)
 
 
+_tray_hwnd = None
+
+
+def _stop_tray_icon():
+    global _tray_hwnd
+    if not _is_windows() or not _tray_hwnd:
+        return
+    try:
+        hwnd = _tray_hwnd
+        _tray_hwnd = None
+        ctypes.windll.user32.PostMessageW(hwnd, 0x0010, 0, 0)  # WM_CLOSE
+    except Exception:
+        pass
+
+
+def _start_tray_icon(url: str):
+    """纯标准库 Win32 系统托盘图标，支持双击打开界面、快捷开关连接/系统代理与安全退出。"""
+    if not _is_windows():
+        return
+
+    def _run():
+        global _tray_hwnd
+        try:
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32
+            kernel32 = ctypes.windll.kernel32
+            shell32 = ctypes.windll.shell32
+
+            LRESULT = ctypes.c_ssize_t
+            WNDPROC = ctypes.WINFUNCTYPE(LRESULT, ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t)
+
+            class WNDCLASSEXW(ctypes.Structure):
+                _fields_ = [
+                    ("cbSize", ctypes.c_uint),
+                    ("style", ctypes.c_uint),
+                    ("lpfnWndProc", WNDPROC),
+                    ("cbClsExtra", ctypes.c_int),
+                    ("cbWndExtra", ctypes.c_int),
+                    ("hInstance", ctypes.c_void_p),
+                    ("hIcon", ctypes.c_void_p),
+                    ("hCursor", ctypes.c_void_p),
+                    ("hbrBackground", ctypes.c_void_p),
+                    ("lpszMenuName", ctypes.c_wchar_p),
+                    ("lpszClassName", ctypes.c_wchar_p),
+                    ("hIconSm", ctypes.c_void_p),
+                ]
+
+            class NOTIFYICONDATAW(ctypes.Structure):
+                _fields_ = [
+                    ("cbSize", ctypes.c_uint),
+                    ("hWnd", ctypes.c_void_p),
+                    ("uID", ctypes.c_uint),
+                    ("uFlags", ctypes.c_uint),
+                    ("uCallbackMessage", ctypes.c_uint),
+                    ("hIcon", ctypes.c_void_p),
+                    ("szTip", ctypes.c_wchar * 128),
+                    ("dwState", ctypes.c_uint),
+                    ("dwStateMask", ctypes.c_uint),
+                    ("szInfo", ctypes.c_wchar * 256),
+                    ("uVersion", ctypes.c_uint),
+                    ("szInfoTitle", ctypes.c_wchar * 64),
+                    ("dwInfoFlags", ctypes.c_uint),
+                ]
+
+            WM_DESTROY = 0x0002
+            WM_CLOSE = 0x0010
+            WM_TRAY = 0x0400 + 20
+            WM_LBUTTONDBLCLK = 0x0203
+            WM_RBUTTONUP = 0x0205
+            NIM_ADD = 0x00000000
+            NIM_DELETE = 0x00000002
+            NIF_MESSAGE = 0x00000001
+            NIF_ICON = 0x00000002
+            NIF_TIP = 0x00000004
+            MF_STRING = 0x0000
+            MF_SEPARATOR = 0x0800
+            TPM_RETURNCMD = 0x0100
+            TPM_RIGHTBUTTON = 0x0002
+
+            ID_OPEN = 1001
+            ID_TOGGLE_CONN = 1002
+            ID_TOGGLE_SYSPROXY = 1003
+            ID_QUIT = 1004
+
+            user32.DefWindowProcW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+            user32.DefWindowProcW.restype = LRESULT
+            user32.CreateWindowExW.argtypes = [
+                ctypes.c_uint, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint,
+                ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ]
+            user32.CreateWindowExW.restype = ctypes.c_void_p
+            user32.LoadImageW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+            user32.LoadImageW.restype = ctypes.c_void_p
+            user32.LoadIconW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+            user32.LoadIconW.restype = ctypes.c_void_p
+            user32.CreatePopupMenu.restype = ctypes.c_void_p
+            user32.AppendMenuW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_wchar_p]
+            user32.TrackPopupMenu.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p]
+            user32.DestroyMenu.argtypes = [ctypes.c_void_p]
+            user32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+            user32.DestroyWindow.argtypes = [ctypes.c_void_p]
+            user32.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+            kernel32.GetModuleHandleW.argtypes = [ctypes.c_wchar_p]
+            kernel32.GetModuleHandleW.restype = ctypes.c_void_p
+            shell32.Shell_NotifyIconW.argtypes = [ctypes.c_uint, ctypes.POINTER(NOTIFYICONDATAW)]
+
+            nid_holder = [None]
+
+            def _handle_menu(hwnd):
+                hmenu = user32.CreatePopupMenu()
+                if not hmenu:
+                    return
+                try:
+                    sp_on = bool(get_sysproxy_status().get("enabled"))
+                    running = is_core_running() or is_api_online()
+                    user32.AppendMenuW(hmenu, MF_STRING, ID_OPEN, "打开轻舟主界面")
+                    user32.AppendMenuW(hmenu, MF_STRING, ID_TOGGLE_CONN, "断开连接" if running else "立即连接")
+                    user32.AppendMenuW(hmenu, MF_STRING, ID_TOGGLE_SYSPROXY, "关闭系统代理" if sp_on else "开启系统代理")
+                    user32.AppendMenuW(hmenu, MF_SEPARATOR, 0, None)
+                    user32.AppendMenuW(hmenu, MF_STRING, ID_QUIT, "安全退出（关闭代理与内核）")
+                    pt = wintypes.POINT()
+                    user32.GetCursorPos(ctypes.byref(pt))
+                    user32.SetForegroundWindow(hwnd)
+                    cmd = user32.TrackPopupMenu(hmenu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, hwnd, None)
+                    if cmd == ID_OPEN:
+                        threading.Thread(target=open_desktop_window, args=(url,), daemon=True).start()
+                    elif cmd == ID_TOGGLE_CONN:
+                        def _toggle_conn():
+                            if is_core_running() or is_api_online():
+                                set_sysproxy(False)
+                                stop_core()
+                            else:
+                                set_sysproxy(False)
+                                r = start_core()
+                                if r.get("ok"):
+                                    enforce_pinned_hk_node(force_hk=False)
+                                    set_sysproxy(True)
+                        threading.Thread(target=_toggle_conn, daemon=True).start()
+                    elif cmd == ID_TOGGLE_SYSPROXY:
+                        threading.Thread(target=set_sysproxy, args=(not sp_on,), daemon=True).start()
+                    elif cmd == ID_QUIT:
+                        threading.Thread(target=shutdown_all, daemon=True).start()
+                finally:
+                    user32.DestroyMenu(hmenu)
+
+            def _wnd_proc(hwnd, msg, wparam, lparam):
+                if msg == WM_TRAY:
+                    if lparam == WM_LBUTTONDBLCLK:
+                        threading.Thread(target=open_desktop_window, args=(url,), daemon=True).start()
+                    elif lparam == WM_RBUTTONUP:
+                        _handle_menu(hwnd)
+                    return 0
+                if msg == WM_CLOSE:
+                    if nid_holder[0] is not None:
+                        shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(nid_holder[0]))
+                        nid_holder[0] = None
+                    user32.DestroyWindow(hwnd)
+                    return 0
+                if msg == WM_DESTROY:
+                    user32.PostQuitMessage(0)
+                    return 0
+                return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+            wndproc_cb = WNDPROC(_wnd_proc)
+            hinst = kernel32.GetModuleHandleW(None)
+            cls_name = f"QingzhouTray_{os.getpid()}"
+            wc = WNDCLASSEXW()
+            wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
+            wc.lpfnWndProc = wndproc_cb
+            wc.hInstance = hinst
+            wc.lpszClassName = cls_name
+            user32.RegisterClassExW(ctypes.byref(wc))
+
+            hwnd = user32.CreateWindowExW(0, cls_name, APP_NAME, 0, 0, 0, 0, 0, None, None, hinst, None)
+            if not hwnd:
+                return
+            _tray_hwnd = hwnd
+
+            hicon = None
+            try:
+                ico_path = str(ensure_xidu_icon())
+                hicon = user32.LoadImageW(None, ico_path, 1, 0, 0, 0x00000010 | 0x00000040)
+            except Exception:
+                pass
+            if not hicon:
+                hicon = user32.LoadIconW(None, ctypes.c_void_p(32512))
+
+            nid = NOTIFYICONDATAW()
+            nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
+            nid.hWnd = hwnd
+            nid.uID = 1
+            nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
+            nid.uCallbackMessage = WM_TRAY
+            nid.hIcon = hicon
+            nid.szTip = f"{APP_NAME} v{APP_VERSION}（双击打开，右键菜单）"
+            nid_holder[0] = nid
+            shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid))
+
+            msg = wintypes.MSG()
+            while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+                user32.TranslateMessage(ctypes.byref(msg))
+                user32.DispatchMessageW(ctypes.byref(msg))
+        except Exception:
+            pass
+
+    threading.Thread(target=_run, daemon=True).start()
+
+
 def shutdown_all():
+    _stop_tray_icon()
     _save_traffic_stats()
     set_sysproxy(False)
     stop_core()
@@ -2226,6 +2437,7 @@ def main():
         url = "http://" + f"{WEB_HOST}:{WEB_PORT}"
         server = ThreadingHTTPServer((WEB_HOST, WEB_PORT), Handler)
     server_ref = server
+    _start_tray_icon(url)
     threading.Thread(target=_traffic_collector_loop, daemon=True).start()
     threading.Timer(0.6, _auto_connect_on_boot).start()
     threading.Timer(0.4, lambda: open_desktop_window(url)).start()
@@ -2239,6 +2451,7 @@ def main():
         except Exception:
             pass
     finally:
+        _stop_tray_icon()
         _save_traffic_stats()
         set_sysproxy(False)
         stop_core()

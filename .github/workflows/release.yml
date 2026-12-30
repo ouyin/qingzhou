@@ -102,61 +102,7 @@ jobs:
 
       - name: Build application (--onedir, no UPX)
         shell: pwsh
-        run: |
-          $ver = "${{ steps.meta.outputs.version }}"
-          # Generate Windows version resource file for exe metadata
-          @'
-          import os
-          ver = os.environ["RELEASE_VER"]
-          parts = [int(p) if p.isdigit() else 0 for p in ver.split("-")[0].split(".")]
-          while len(parts) < 4:
-              parts.append(0)
-          vt = tuple(parts[:4])
-          content = f"""VSVersionInfo(
-            ffi=FixedFileInfo(
-              filevers={vt},
-              prodvers={vt},
-              mask=0x3f,
-              flags=0x0,
-              OS=0x40004,
-              fileType=0x1,
-              subtype=0x0,
-              date=(0, 0)
-            ),
-            kids=[
-              StringFileInfo([
-                StringTable(
-                  '080404B0',
-                  [
-                    StringStruct('CompanyName', 'Qingzhou'),
-                    StringStruct('FileDescription', '轻舟代理客户端'),
-                    StringStruct('FileVersion', '{ver}'),
-                    StringStruct('InternalName', 'Qingzhou'),
-                    StringStruct('OriginalFilename', '轻舟.exe'),
-                    StringStruct('ProductName', '轻舟'),
-                    StringStruct('ProductVersion', '{ver}')
-                  ]
-                )
-              ]),
-              VarFileInfo([VarStruct('Translation', [2052, 1200])])
-            ]
-          )"""
-          with open("version_info.txt", "w", encoding="utf-8") as f:
-              f.write(content)
-          '@ | python -
-
-          pyinstaller `
-            --onedir `
-            --noconfirm `
-            --clean `
-            --noconsole `
-            --noupx `
-            --name "${{ env.APP_NAME }}" `
-            --icon "ui/qingzhou.ico" `
-            --version-file "version_info.txt" `
-            --add-data "ui;ui" `
-            --add-data "core/mihomo.exe;core" `
-            app.py
+        run: python build_exe.py --build-only
         env:
           RELEASE_VER: ${{ steps.meta.outputs.version }}
 

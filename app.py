@@ -56,7 +56,8 @@ PREFS_FILE = CONFIG_DIR / "user_prefs.json"
 LOG_FILE = CONFIG_DIR / "mihomo.log"
 UI_FILE = RES_DIR / "ui" / "index.html"
 ICON_FILE = RES_DIR / "ui" / "qingzhou.ico"
-AUTOSTART_NAME = "QingZhouProxy"
+AUTOSTART_NAME = "Qingzhou"
+LEGACY_AUTOSTART_NAME = "QingZhouProxy"
 
 WEB_HOST = "127.0.0.1"
 WEB_PORT = 8765
@@ -64,7 +65,9 @@ MIHOMO_HOST = "127.0.0.1"
 MIHOMO_PORT = 9090
 MIHOMO_API = "http://" + f"{MIHOMO_HOST}:{MIHOMO_PORT}"
 MIHOMO_SECRET = secrets.token_urlsafe(16)
-PROXY_ADDR = "127.0.0.1:7890"
+DEFAULT_PROXY_PORT = 7890
+_current_proxy_port = DEFAULT_PROXY_PORT
+PROXY_ADDR = f"127.0.0.1:{DEFAULT_PROXY_PORT}"
 PROXY_OVERRIDE = "localhost;127.*;10.*;172.16.*;192.168.*;<local>"
 DELAY_TEST_URL = "http://" + "www.gstatic.com/generate_204"
 RULE_MARKER_START = "# >>> QingZhou Custom Rules Start"
@@ -72,6 +75,45 @@ RULE_MARKER_END = "# <<< QingZhou Custom Rules End"
 
 DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 UPDATE_MANIFEST_URL = os.environ.get("QINGZHOU_UPDATE_URL", "").strip()
+
+_lan_ip_cache = ("127.0.0.1", 0.0)
+_custom_rules_count = None
+
+
+def _is_port_free(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        try:
+            s.bind((host, port))
+            return True
+        except OSError:
+            return False
+
+
+def _find_free_port(host: str, preferred: int, max_tries: int = 50) -> int:
+    for p in range(preferred, preferred + max_tries):
+        if _is_port_free(host, p):
+            return p
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind((host, 0))
+        return int(s.getsockname()[1])
+
+
+def _update_proxy_port_from_cfg(cfg: dict | None) -> int:
+    global _current_proxy_port, PROXY_ADDR
+    if isinstance(cfg, dict):
+        port = int(cfg.get("mixed-port") or cfg.get("port") or 0)
+        if 1 <= port <= 65535:
+            _current_proxy_port = port
+            PROXY_ADDR = f"127.0.0.1:{port}"
+    return _current_proxy_port
+
+
+def get_proxy_port() -> int:
+    return _current_proxy_port
+
+
+def get_proxy_addr() -> str:
+    return f"127.0.0.1:{_current_proxy_port}"
 
 
 def _parse_semver(ver: str) -> tuple:
@@ -185,11 +227,18 @@ def _load_json(path: Path, default):
 
 
 def _save_json(path: Path, obj):
+    tmp_path = None
     try:
-        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        tmp_path.write_text(json.dumps(obj, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp_path, path)
     except Exception:
-        pass
+        if tmp_path and tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except Exception:
+                pass
 
 
 def _load_traffic_stats():
@@ -204,12 +253,23 @@ def _save_traffic_stats():
 
 
 def load_custom_rules() -> list:
+    global _custom_rules_count
     data = _load_json(RULES_FILE, [])
-    return data if isinstance(data, list) else []
+    rules = data if isinstance(data, list) else []
+    _custom_rules_count = len(rules)
+    return rules
 
 
 def save_custom_rules(rules: list):
+    global _custom_rules_count
+    _custom_rules_count = len(rules)
     _save_json(RULES_FILE, rules)
+
+
+def get_custom_rules_count() -> int:
+    if _custom_rules_count is None:
+        return len(load_custom_rules())
+    return _custom_rules_count
 
 
 def _is_group_type(t: str) -> bool:
@@ -274,6 +334,13 @@ def _pythonw_exe() -> str:
     return str(cand if cand.exists() else Path(sys.executable))
 
 
+def _launch_target() -> tuple[str, str]:
+    """返回当前运行形态的可执行文件路径与启动参数（兼容源码与打包 EXE）。"""
+    if IS_FROZEN:
+        return str(Path(sys.executable).resolve()), ""
+    return _pythonw_exe(), f'"{Path(__file__).resolve()}"'
+
+
 def _desktop_shortcut_path() -> Path:
     return Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Desktop" / "轻舟.lnk"
 
@@ -290,10 +357,15 @@ def get_autostart() -> bool:
     key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_READ) as key:
-            winreg.QueryValueEx(key, AUTOSTART_NAME)
-            return True
+            for name in (AUTOSTART_NAME, LEGACY_AUTOSTART_NAME):
+                try:
+                    winreg.QueryValueEx(key, name)
+                    return True
+                except FileNotFoundError:
+                    continue
     except Exception:
-        return False
+        pass
+    return False
 
 
 def set_autostart(enable: bool) -> dict:
@@ -304,13 +376,19 @@ def set_autostart(enable: bool) -> dict:
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
             if enable:
-                cmd = f'"{_pythonw_exe()}" "{Path(__file__).resolve()}"'
+                exe, args = _launch_target()
+                cmd = f'"{exe}" {args}' if args else f'"{exe}"'
                 winreg.SetValueEx(key, AUTOSTART_NAME, 0, winreg.REG_SZ, cmd)
-            else:
                 try:
-                    winreg.DeleteValue(key, AUTOSTART_NAME)
+                    winreg.DeleteValue(key, LEGACY_AUTOSTART_NAME)
                 except FileNotFoundError:
                     pass
+            else:
+                for name in (AUTOSTART_NAME, LEGACY_AUTOSTART_NAME):
+                    try:
+                        winreg.DeleteValue(key, name)
+                    except FileNotFoundError:
+                        pass
         return {"ok": True, "autostart": get_autostart()}
     except Exception as e:
         return {"ok": False, "error": str(e)}
@@ -321,10 +399,11 @@ def create_shortcuts() -> dict:
         return {"ok": False, "error": "仅支持 Windows 创建快捷方式"}
     try:
         icon = ensure_xidu_icon()
-        pyw = _pythonw_exe().replace("'", "''")
-        script = str(Path(__file__).resolve()).replace("'", "''")
+        exe, args = _launch_target()
+        target_ps = exe.replace("'", "''")
+        args_ps = args.replace("'", "''")
         workdir = str(BASE_DIR).replace("'", "''")
-        ico = str(icon).replace("'", "''")
+        ico = (f"{exe},0" if IS_FROZEN else str(icon)).replace("'", "''")
         desktop_lnk = str(_desktop_shortcut_path()).replace("'", "''")
         menu_lnk = str(_startmenu_shortcut_path()).replace("'", "''")
         ps = (
@@ -332,8 +411,8 @@ def create_shortcuts() -> dict:
             f"foreach ($p in @('{desktop_lnk}', '{menu_lnk}')) {{ "
             "$d = Split-Path -Parent $p; if (-not (Test-Path $p) -and -not (Test-Path $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }; "
             "$s = $ws.CreateShortcut($p); "
-            f"$s.TargetPath = '{pyw}'; "
-            f"$s.Arguments = '\"{script}\"'; "
+            f"$s.TargetPath = '{target_ps}'; "
+            f"$s.Arguments = '{args_ps}'; "
             f"$s.WorkingDirectory = '{workdir}'; "
             f"$s.IconLocation = '{ico}'; "
             "$s.Description = '轻舟 智能代理客户端'; "
@@ -450,11 +529,10 @@ def relaunch_as_admin(enable_tun_after: bool = False) -> dict:
             prefs = load_prefs()
             prefs["pending_tun_on"] = True
             save_prefs(prefs)
-        pyw = _pythonw_exe()
-        script = str(Path(__file__).resolve())
+        exe, args = _launch_target()
         stop_core()
         kill_stale_mihomo()
-        rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", pyw, f'"{script}"', str(BASE_DIR), 1)
+        rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, args or None, str(BASE_DIR), 1)
         if rc > 32:
             threading.Timer(0.3, shutdown_all).start()
             return {"ok": True}
@@ -474,6 +552,7 @@ def get_settings_info() -> dict:
         try:
             cfg = mihomo_request("GET", "/configs", timeout=1.0)
             allow_lan = bool(cfg.get("allow-lan", False))
+            _update_proxy_port_from_cfg(cfg)
         except Exception:
             pass
     return {
@@ -482,8 +561,9 @@ def get_settings_info() -> dict:
         "auto_connect": bool(prefs.get("auto_connect", False)),
         "pinned_node": prefs.get("pinned_node", ""),
         "allow_lan": allow_lan,
-        "lan_ip": get_lan_ip(),
-        "proxy_addr": PROXY_ADDR,
+        "lan_ip": get_lan_ip(force=True),
+        "proxy_addr": get_proxy_addr(),
+        "proxy_port": get_proxy_port(),
         "icon_exists": ICON_FILE.exists(),
         "shortcut_exists": _desktop_shortcut_path().exists(),
     }
@@ -637,15 +717,65 @@ def delete_custom_rule(domain: str) -> dict:
     return {**res, "rules": rules}
 
 
-def get_lan_ip() -> str:
+def get_lan_ip(force: bool = False) -> str:
+    global _lan_ip_cache
+    cached_ip, cached_ts = _lan_ip_cache
+    now = time.time()
+    if not force and (now - cached_ts) < 30.0:
+        return cached_ip
+    ip = "127.0.0.1"
     try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("223.5.5.5", 80))
-        ip = s.getsockname()[0]
-        s.close()
-        return ip
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("223.5.5.5", 80))
+            ip = s.getsockname()[0]
     except Exception:
-        return "127.0.0.1"
+        pass
+    _lan_ip_cache = (ip, now)
+    return ip
+
+
+class _PROCESS_MEMORY_COUNTERS(ctypes.Structure):
+    _fields_ = [
+        ("cb", ctypes.c_ulong),
+        ("PageFaultCount", ctypes.c_ulong),
+        ("PeakWorkingSetSize", ctypes.c_size_t),
+        ("WorkingSetSize", ctypes.c_size_t),
+        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+        ("PagefileUsage", ctypes.c_size_t),
+        ("PeakPagefileUsage", ctypes.c_size_t),
+    ]
+
+
+def _get_pid_working_set_bytes(pid: int) -> int:
+    if not _is_windows() or not pid:
+        return 0
+    kernel32 = ctypes.windll.kernel32
+    kernel32.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel32.CloseHandle.restype = ctypes.c_int
+    get_mem = getattr(kernel32, "K32GetProcessMemoryInfo", None)
+    if get_mem is None:
+        get_mem = ctypes.windll.psapi.GetProcessMemoryInfo
+    get_mem.argtypes = [ctypes.c_void_p, ctypes.POINTER(_PROCESS_MEMORY_COUNTERS), ctypes.c_uint32]
+    get_mem.restype = ctypes.c_int
+
+    handle = kernel32.OpenProcess(0x1000, 0, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        handle = kernel32.OpenProcess(0x0410, 0, pid)  # PROCESS_QUERY_INFORMATION | PROCESS_VM_READ
+    if not handle:
+        return 0
+    try:
+        counters = _PROCESS_MEMORY_COUNTERS()
+        counters.cb = ctypes.sizeof(_PROCESS_MEMORY_COUNTERS)
+        if get_mem(handle, ctypes.byref(counters), counters.cb):
+            return int(counters.WorkingSetSize)
+        return 0
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def get_memory_info() -> dict:
@@ -653,20 +783,13 @@ def get_memory_info() -> dict:
     app_mb = 0.0
     if _is_windows():
         try:
-            ps = (
-                "$c=(Get-Process -Name 'mihomo' -ErrorAction SilentlyContinue | Measure-Object WorkingSet64 -Sum).Sum; "
-                "$p=(Get-Process -Id " + str(os.getpid()) + " -ErrorAction SilentlyContinue).WorkingSet64; "
-                "Write-Output \"$c,$p\""
-            )
-            out = subprocess.check_output(
-                ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps],
-                timeout=5,
-                creationflags=subprocess.CREATE_NO_WINDOW,
-            ).decode("utf-8", errors="ignore").strip()
-            parts = out.split(",")
-            if len(parts) == 2:
-                core_mb = round((int(parts[0] or 0)) / (1024 * 1024), 1)
-                app_mb = round((int(parts[1] or 0)) / (1024 * 1024), 1)
+            app_bytes = _get_pid_working_set_bytes(os.getpid())
+            app_mb = round(app_bytes / (1024 * 1024), 1)
+            with core_lock:
+                core_pid = core_proc.pid if (core_proc is not None and core_proc.poll() is None) else 0
+            if core_pid:
+                core_bytes = _get_pid_working_set_bytes(core_pid)
+                core_mb = round(core_bytes / (1024 * 1024), 1)
         except Exception:
             pass
     return {"core_mb": core_mb, "app_mb": app_mb, "total_mb": round(core_mb + app_mb, 1)}
@@ -823,6 +946,23 @@ def _traffic_collector_loop():
                 )[:150]
                 traffic_stats["by_host"] = dict(items)
 
+            for bucket_key in ("by_node", "by_app"):
+                if len(traffic_stats[bucket_key]) > 100:
+                    items = sorted(
+                        traffic_stats[bucket_key].items(),
+                        key=lambda kv: kv[1]["up"] + kv[1]["down"],
+                        reverse=True,
+                    )[:80]
+                    traffic_stats[bucket_key] = dict(items)
+
+            if len(traffic_stats["hourly"]) > 60:
+                cutoff_hour = (datetime.now() - timedelta(hours=48)).strftime("%Y-%m-%d %H")
+                traffic_stats["hourly"] = {k: v for k, v in traffic_stats["hourly"].items() if k >= cutoff_hour}
+
+            if len(traffic_stats["daily"]) > 100:
+                cutoff_day = (datetime.now() - timedelta(days=90)).strftime("%Y-%m-%d")
+                traffic_stats["daily"] = {k: v for k, v in traffic_stats["daily"].items() if k >= cutoff_day}
+
             cur_list.sort(key=lambda x: x["total"], reverse=True)
             live_state["up"] = round(spd_up)
             live_state["down"] = round(spd_down)
@@ -833,7 +973,8 @@ def _traffic_collector_loop():
 
         if now - _last_save_ts > 15:
             _last_save_ts = now
-            _save_traffic_stats()
+            with stats_lock:
+                _save_traffic_stats()
 
 
 # ---------------- 系统与内核 ----------------
@@ -866,11 +1007,12 @@ def get_sysproxy_status() -> dict:
         return {"enabled": False, "server": "", "supported": True, "error": str(e)}
 
 
-def set_sysproxy(enable: bool, server: str = PROXY_ADDR) -> dict:
+def set_sysproxy(enable: bool, server: str | None = None) -> dict:
     if not _is_windows():
         return {"ok": False, "error": "系统代理开关仅支持 Windows"}
     import winreg
 
+    target_server = server or get_proxy_addr()
     key_path = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
     with sysproxy_lock:
         try:
@@ -883,7 +1025,7 @@ def set_sysproxy(enable: bool, server: str = PROXY_ADDR) -> dict:
                         pass
                 winreg.SetValueEx(key, "ProxyEnable", 0, winreg.REG_DWORD, 1 if enable else 0)
                 if enable:
-                    winreg.SetValueEx(key, "ProxyServer", 0, winreg.REG_SZ, server)
+                    winreg.SetValueEx(key, "ProxyServer", 0, winreg.REG_SZ, target_server)
                     winreg.SetValueEx(key, "ProxyOverride", 0, winreg.REG_SZ, PROXY_OVERRIDE)
             _refresh_wininet()
             return {"ok": True, **get_sysproxy_status()}
@@ -965,7 +1107,7 @@ def cleanup_bad_geoip():
 
 
 def start_core() -> dict:
-    global core_proc, core_log_handle, core_start_ts
+    global core_proc, core_log_handle, core_start_ts, MIHOMO_PORT, MIHOMO_API
     with core_lock:
         if core_proc is not None and core_proc.poll() is None and is_api_online():
             return {"ok": True, "message": "内核已在运行"}
@@ -975,6 +1117,9 @@ def start_core() -> dict:
             return {"ok": False, "error": f"未找到配置文件：{CONFIG_FILE}"}
         kill_stale_mihomo()
         cleanup_bad_geoip()
+        if not _is_port_free(MIHOMO_HOST, MIHOMO_PORT):
+            MIHOMO_PORT = _find_free_port(MIHOMO_HOST, MIHOMO_PORT + 1)
+            MIHOMO_API = "http://" + f"{MIHOMO_HOST}:{MIHOMO_PORT}"
         try:
             CONFIG_DIR.mkdir(parents=True, exist_ok=True)
             if core_log_handle:
@@ -1004,9 +1149,13 @@ def start_core() -> dict:
             for _ in range(40):
                 if core_proc.poll() is not None:
                     return {"ok": False, "error": "内核启动失败，请点击「工具 → 运行日志」查看原因"}
-                if is_api_online():
+                try:
+                    cfg = mihomo_request("GET", "/configs", timeout=1.0)
+                    _update_proxy_port_from_cfg(cfg)
                     core_start_ts = time.time()
-                    return {"ok": True, "pid": core_proc.pid}
+                    return {"ok": True, "pid": core_proc.pid, "ctl_port": MIHOMO_PORT, "proxy_addr": get_proxy_addr()}
+                except Exception:
+                    pass
                 time.sleep(0.25)
             return {"ok": True, "pid": core_proc.pid, "warning": "内核仍在初始化，请稍候刷新。"}
         except Exception as e:
@@ -1438,18 +1587,31 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(length).decode("utf-8")
         return json.loads(raw) if raw else {}
 
+    def _serve_cached_file(self, p: Path, ctype: str):
+        st = p.stat()
+        etag = f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+        if self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            return
+        data = p.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("ETag", etag)
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
         if path == "/favicon.ico" or path == "/api/icon":
             try:
-                ico = ensure_xidu_icon().read_bytes()
-                self.send_response(200)
-                self.send_header("Content-Type", "image/x-icon")
-                self.send_header("Content-Length", str(len(ico)))
-                self.end_headers()
-                self.wfile.write(ico)
+                self._serve_cached_file(ensure_xidu_icon(), "image/x-icon")
             except Exception:
                 self.send_response(404)
                 self.end_headers()
@@ -1457,20 +1619,14 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/mascot":
             for fname, ctype in (
-                ("mascot.png", "image/png"),
                 ("mascot.webp", "image/webp"),
+                ("mascot.png", "image/png"),
                 ("mascot.jpg", "image/jpeg"),
                 ("mascot.svg", "image/svg+xml"),
             ):
                 p = RES_DIR / "ui" / fname
                 if p.exists():
-                    data = p.read_bytes()
-                    self.send_response(200)
-                    self.send_header("Content-Type", ctype)
-                    self.send_header("Cache-Control", "no-store")
-                    self.send_header("Content-Length", str(len(data)))
-                    self.end_headers()
-                    self.wfile.write(data)
+                    self._serve_cached_file(p, ctype)
                     return
             self.send_response(404)
             self.end_headers()
@@ -1483,22 +1639,16 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/bg":
             search_targets = [
-                (CONFIG_DIR / "custom_bg.png", "image/png"),
                 (CONFIG_DIR / "custom_bg.webp", "image/webp"),
+                (CONFIG_DIR / "custom_bg.png", "image/png"),
                 (CONFIG_DIR / "custom_bg.jpg", "image/jpeg"),
-                (RES_DIR / "ui" / "bg.png", "image/png"),
                 (RES_DIR / "ui" / "bg.webp", "image/webp"),
+                (RES_DIR / "ui" / "bg.png", "image/png"),
                 (RES_DIR / "ui" / "bg.jpg", "image/jpeg"),
             ]
             for p, ctype in search_targets:
                 if p.exists():
-                    data = p.read_bytes()
-                    self.send_response(200)
-                    self.send_header("Content-Type", ctype)
-                    self.send_header("Cache-Control", "no-store")
-                    self.send_header("Content-Length", str(len(data)))
-                    self.end_headers()
-                    self.wfile.write(data)
+                    self._serve_cached_file(p, ctype)
                     return
             self.send_response(404)
             self.end_headers()
@@ -1531,6 +1681,7 @@ class Handler(BaseHTTPRequestHandler):
             api_online = False
             try:
                 cfg = mihomo_request("GET", "/configs", timeout=1.2)
+                _update_proxy_port_from_cfg(cfg)
                 mode = cfg.get("mode", "rule")
                 allow_lan = bool(cfg.get("allow-lan", False))
                 tun_cfg = cfg.get("tun") or {}
@@ -1568,7 +1719,8 @@ class Handler(BaseHTTPRequestHandler):
                     "allow_lan": allow_lan,
                     "tun_enabled": tun_enabled,
                     "is_admin": is_admin(),
-                    "proxy_addr": PROXY_ADDR,
+                    "proxy_addr": get_proxy_addr(),
+                    "proxy_port": get_proxy_port(),
                     "lan_ip": get_lan_ip(),
                     "uptime_sec": uptime,
                     "sysproxy": get_sysproxy_status(),
@@ -1577,7 +1729,7 @@ class Handler(BaseHTTPRequestHandler):
                     "total_down": total_down,
                     "total_reqs": total_reqs,
                     "host_count": host_count,
-                    "rule_count_custom": len(load_custom_rules()),
+                    "rule_count_custom": get_custom_rules_count(),
                 }
             )
             return
@@ -1921,8 +2073,18 @@ def _auto_connect_on_boot():
             set_sysproxy(True)
 
 
+def _is_existing_qingzhou(port: int) -> bool:
+    try:
+        req = urllib.request.Request(f"http://{WEB_HOST}:{port}/api/status")
+        with DIRECT_OPENER.open(req, timeout=0.45) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            return data.get("app") == APP_NAME or "core_running" in data
+    except Exception:
+        return False
+
+
 def main():
-    global server_ref
+    global server_ref, WEB_PORT
     if "--install" in sys.argv:
         res = create_shortcuts()
         print(json.dumps(res, ensure_ascii=False))
@@ -1931,14 +2093,13 @@ def main():
         res = remove_shortcuts()
         print(json.dumps(res, ensure_ascii=False))
         return
-    url = "http://" + f"{WEB_HOST}:{WEB_PORT}"
     # 如果后台已经在运行（比如之前只点了 X 关闭窗口），直接唤起界面，不弹任何提权确认框
-    try:
-        with socket.create_connection((WEB_HOST, WEB_PORT), timeout=0.35):
-            open_desktop_window(url)
+    if not _is_port_free(WEB_HOST, WEB_PORT):
+        if _is_existing_qingzhou(WEB_PORT):
+            open_desktop_window("http://" + f"{WEB_HOST}:{WEB_PORT}")
             return
-    except OSError:
-        pass
+        WEB_PORT = _find_free_port(WEB_HOST, WEB_PORT + 1)
+    url = "http://" + f"{WEB_HOST}:{WEB_PORT}"
     if _is_windows() and not is_admin() and not IS_FROZEN and "--no-elevate" not in sys.argv:
         try:
             pyw = _pythonw_exe()
@@ -1960,8 +2121,12 @@ def main():
     try:
         server = ThreadingHTTPServer((WEB_HOST, WEB_PORT), Handler)
     except OSError:
-        open_desktop_window(url)
-        return
+        if _is_existing_qingzhou(WEB_PORT):
+            open_desktop_window(url)
+            return
+        WEB_PORT = _find_free_port(WEB_HOST, WEB_PORT + 1)
+        url = "http://" + f"{WEB_HOST}:{WEB_PORT}"
+        server = ThreadingHTTPServer((WEB_HOST, WEB_PORT), Handler)
     server_ref = server
     threading.Thread(target=_traffic_collector_loop, daemon=True).start()
     threading.Timer(0.6, _auto_connect_on_boot).start()

@@ -894,8 +894,8 @@
       document.getElementById("statePill").className = "state-pill" + (connected ? " on" : "");
       document.getElementById("stateText").textContent = connected ? "已连接" : (state.core_running ? "内核就绪" : "已断开");
       document.getElementById("heroTitle").textContent = connected ? "轻舟已启航" : "准备就绪";
-      if (state.version !== "qingzhou-1.4") {
-        document.getElementById("heroDesc").textContent = "检测到旧版后台仍在占用 8765 端口，请先点左上角「安全退出」，再双击 start.bat 启动新版。";
+      if (!state.version) {
+        document.getElementById("heroDesc").textContent = "检测到旧版后台仍在占用端口，请先点左下角「退出」，再重新启动轻舟。";
       } else {
         document.getElementById("heroDesc").textContent = connected ? (tunOn ? "虚拟网卡 (TUN) 与规则分流已就绪。" : "流量正按你的场景与规则平稳转发。") : "点击右侧连接，轻舟会自动启动内核并接管系统代理。";
       }
@@ -1031,16 +1031,40 @@
       });
     }
 
+    let testingAll = false;
     async function testAllNodes() {
+      if (testingAll) return;
       const g = groups.find(x => x.name === activeGroup);
-      if (!g) return;
-      showToast(`正在测速「${g.name}」...`);
-      await Promise.all(g.all.map(async n => {
-        const r = await api(`/api/delay/${encodeURIComponent(n)}`);
-        delays[n] = (r.ok && r.delay > 0) ? r.delay : -1;
-      }));
-      renderProxies();
-      showToast("测速完成");
+      if (!g || !g.all.length) return;
+      const btn = document.getElementById("btnTestAll");
+      testingAll = true;
+      btn.disabled = true;
+      btn.textContent = "测速中...";
+      showToast(`正在测速「${g.name}」（共 ${g.all.length} 个节点）...`);
+      try {
+        const queue = [...g.all];
+        const concurrency = Math.min(6, queue.length);
+        let done = 0;
+        const workers = Array.from({ length: concurrency }, async () => {
+          while (queue.length) {
+            const n = queue.shift();
+            try {
+              const r = await api(`/api/delay/${encodeURIComponent(n)}`);
+              delays[n] = (r && r.ok && r.delay > 0) ? r.delay : -1;
+            } catch {
+              delays[n] = -1;
+            }
+            done += 1;
+            if (done % 4 === 0 || done === g.all.length) renderProxies();
+          }
+        });
+        await Promise.all(workers);
+        showToast("测速完成");
+      } finally {
+        testingAll = false;
+        btn.disabled = false;
+        btn.textContent = "一键测速";
+      }
     }
 
     async function addCustomRule(domain, action) {
@@ -1198,7 +1222,8 @@
       setBtn("btnToggleAutoStart", !!s.autostart);
       setBtn("btnToggleAutoConnect", !!s.auto_connect);
       setBtn("btnToggleLan", !!s.allow_lan);
-      document.getElementById("lanAddrTxt").textContent = s.allow_lan ? `局域网地址：${s.lan_ip}:7890` : "允许手机/平板连入 7890";
+      const pPort = s.proxy_port || 7890;
+      document.getElementById("lanAddrTxt").textContent = s.allow_lan ? `局域网地址：${s.lan_ip}:${pPort}` : `允许手机/平板连入 ${pPort}`;
       document.getElementById("shortcutTxt").textContent = s.shortcut_exists ? "桌面图标已就绪（可重新覆盖）" : "生成专属青玉波纹快捷方式";
       document.getElementById("setPinTxt").textContent = s.pinned_node ? `已锁定：${s.pinned_node}` : "IP 锁定保护";
     }

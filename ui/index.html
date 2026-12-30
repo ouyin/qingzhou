@@ -729,15 +729,28 @@
       document.documentElement.style.setProperty("--bg-url", `url('/api/bg?t=${Date.now()}')`);
     }
 
-    function go(page) {
+    function go(page, focusSub = false) {
       curPage = page;
       document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
       document.querySelectorAll(".nav-pill[data-page]").forEach(b => b.classList.toggle("active", b.dataset.page === page));
       document.getElementById("page-" + page).classList.add("active");
       if (page === "nodes") loadProxies();
       if (page === "context") loadTraffic();
-      if (page === "profile") { loadProfile(); loadRules(); loadSettings(); loadLogs(); }
+      if (page === "profile") {
+        loadProfile(); loadRules(); loadSettings(); loadLogs();
+        if (focusSub) {
+          setTimeout(() => {
+            const inp = document.getElementById("subUrl");
+            if (inp) { inp.focus(); inp.scrollIntoView({ behavior: "smooth", block: "center" }); }
+          }, 60);
+        }
+      }
       if (page === "appearance") loadBgInfo();
+    }
+
+    function guideToSubscription(msg = "请先粘贴 Clash / Mihomo 订阅链接并点击「导入并更新」") {
+      go("profile", true);
+      showToast(msg);
     }
 
     document.querySelectorAll(".nav-pill[data-page]").forEach(b => b.addEventListener("click", () => go(b.dataset.page)));
@@ -809,6 +822,7 @@
     });
     document.getElementById("btnConnect").addEventListener("click", toggleConnect);
     document.querySelectorAll(".scene-card[data-scene]").forEach(b => b.addEventListener("click", async () => {
+      if (state.config_exists === false) return guideToSubscription("请先导入订阅链接后再选择场景");
       showToast("正在切换场景...");
       const r = await api("/api/scene", { method: "POST", body: JSON.stringify({ scene: b.dataset.scene }) });
       if (!r.ok) return showToast(r.error || "切换失败", true);
@@ -856,6 +870,7 @@
       btn.disabled = true;
       try {
         const next = !(state.sysproxy && state.sysproxy.enabled);
+        if (next && state.config_exists === false) return guideToSubscription("请先导入订阅链接后再开启系统代理");
         const r = await api("/api/sysproxy", { method: "POST", body: JSON.stringify({ enable: next }) });
         if (!r.ok) return showToast(r.error || "切换失败", true);
         showToast(next ? "已开启系统代理" : "已关闭系统代理");
@@ -870,6 +885,7 @@
       btn.disabled = true;
       try {
         const next = !state.tun_enabled;
+        if (next && state.config_exists === false) return guideToSubscription("请先导入订阅链接后再开启虚拟网卡");
         showToast(next ? "正在开启虚拟网卡..." : "正在关闭虚拟网卡...");
         const r = await api("/api/tun", { method: "POST", body: JSON.stringify({ enable: next }) });
         if (!r.ok) {
@@ -895,12 +911,15 @@
       try { state = await api("/api/status"); } catch { return; }
       const pOn = !!(state.sysproxy && state.sysproxy.enabled);
       const tunOn = !!state.tun_enabled;
+      const hasConfig = state.config_exists !== false;
       const connected = state.core_running && (pOn || tunOn);
       document.getElementById("statePill").className = "state-pill" + (connected ? " on" : "");
-      document.getElementById("stateText").textContent = connected ? "已连接" : (state.core_running ? "内核就绪" : "已断开");
-      document.getElementById("heroTitle").textContent = connected ? "轻舟已启航" : "准备就绪";
+      document.getElementById("stateText").textContent = !hasConfig ? "待导入订阅" : (connected ? "已连接" : (state.core_running ? "内核就绪" : "已断开"));
+      document.getElementById("heroTitle").textContent = !hasConfig ? "欢迎使用轻舟" : (connected ? "轻舟已启航" : "准备就绪");
       if (!state.version) {
         document.getElementById("heroDesc").textContent = "检测到旧版后台仍在占用端口，请先点左下角「退出」，再重新启动轻舟。";
+      } else if (!hasConfig) {
+        document.getElementById("heroDesc").textContent = "尚未导入节点订阅，点击右侧「导入订阅」粘贴订阅链接即可一键启航。";
       } else {
         document.getElementById("heroDesc").textContent = connected ? (tunOn ? "虚拟网卡 (TUN) 与规则分流已就绪。" : "流量正按你的场景与规则平稳转发。") : "点击右侧连接，轻舟会自动启动内核并接管系统代理。";
       }
@@ -914,8 +933,8 @@
       document.getElementById("heroMode").textContent = { rule: "规则", global: "全局", direct: "直连" }[state.mode] || state.mode;
       document.getElementById("heroUp").textContent = fmtUp(state.uptime_sec);
       const btn = document.getElementById("btnConnect");
-      btn.className = "cta-connect" + (connected ? " on" : "");
-      btn.innerHTML = connected ? "<span>断开连接</span>" : "<span>立即连接</span>";
+      btn.className = "cta-connect" + ((connected || !hasConfig) ? " on" : "");
+      btn.innerHTML = !hasConfig ? "<span>导入订阅</span>" : (connected ? "<span>断开连接</span>" : "<span>立即连接</span>");
 
       const sp = state.speed || {};
       document.getElementById("spdDown").textContent = fmtBytes(sp.down) + "/s";
@@ -936,6 +955,9 @@
     }
 
     async function toggleConnect() {
+      if (state.config_exists === false) {
+        return guideToSubscription("请先粘贴订阅链接，导入后即可一键连接");
+      }
       const connected = state.core_running && ((state.sysproxy && state.sysproxy.enabled) || state.tun_enabled);
       if (connected) {
         await api("/api/disconnect", { method: "POST" });
@@ -943,8 +965,12 @@
       } else {
         showToast("正在连接...");
         const r = await api("/api/connect", { method: "POST" });
-        if (!r.ok) showToast(r.error || "连接失败", true);
-        else showToast("连接成功");
+        if (!r.ok) {
+          if (r.need_subscription) return guideToSubscription("请先粘贴订阅链接，导入后即可一键连接");
+          showToast(r.error || "连接失败", true);
+        } else {
+          showToast("连接成功");
+        }
       }
       await refreshStatus();
       await loadProxies();
@@ -977,6 +1003,12 @@
     }
 
     async function loadProxies() {
+      if (state.config_exists === false) {
+        document.getElementById("groupTabs").innerHTML = "";
+        document.getElementById("nodesGrid").innerHTML = `<div class="card" style="grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:12px;"><div><div style="font-size:14.5px;font-weight:700;">尚未导入订阅</div><div class="sub" style="margin-top:4px;">导入 Clash / Mihomo 订阅链接后，即可在此查看和切换全部节点。</div></div><button class="btn primary" id="btnNodesGoSub">去导入订阅</button></div>`;
+        document.getElementById("btnNodesGoSub").addEventListener("click", () => guideToSubscription());
+        return;
+      }
       if (!state.api_online) {
         document.getElementById("groupTabs").innerHTML = "";
         document.getElementById("nodesGrid").innerHTML = `<div class="card sub" style="grid-column:1/-1;">连接后这里会显示所有可用节点。</div>`;
@@ -1171,7 +1203,18 @@
 
     async function loadProfile() {
       const p = await api("/api/profile");
-      if (!p.exists) return;
+      const hintEl = document.getElementById("pfHint");
+      if (!p.exists) {
+        document.getElementById("pfName").textContent = "尚未导入订阅";
+        document.getElementById("pfMeta").textContent = "首次使用请在下方粘贴 Clash / Mihomo 订阅链接并点击「导入并更新」";
+        document.getElementById("pfSource").textContent = "";
+        document.getElementById("btnRefreshSub").style.display = "none";
+        document.getElementById("pfQuotaWrap").style.display = "none";
+        hintEl.style.display = "block";
+        hintEl.textContent = "导入订阅后，这里会自动展示节点数量、已用套餐流量与到期时间，之后可随时一键刷新。";
+        return;
+      }
+      hintEl.innerHTML = '当前配置直接读自本地 <code>config.yaml</code>，尚未记录订阅链接与套餐信息。在下方粘贴一次订阅链接并点「导入并更新」，以后就会自动显示已用流量、到期时间并支持一键刷新。';
       document.getElementById("pfName").textContent = `当前配置：${p.name || "config.yaml"}`;
       document.getElementById("pfMeta").textContent = `${p.proxy_count ?? 0} 节点 · ${p.group_count ?? 0} 策略组 · ${p.rule_count ?? 0} 规则 · 更新于 ${p.updated_at || "-"}`;
       const srcEl = document.getElementById("pfSource");
@@ -1195,14 +1238,21 @@
     async function importSub() {
       const url = document.getElementById("subUrl").value.trim();
       if (!url) return showToast("请输入订阅链接", true);
-      showToast("正在更新订阅...");
+      const wasFirstSub = state.config_exists === false;
+      showToast("正在导入订阅...");
       const r = await api("/api/subscription", { method: "POST", body: JSON.stringify({ url }) });
       if (!r.ok) return showToast(r.error || "更新失败", true);
       document.getElementById("subUrl").value = "";
       const via = r.via_proxy ? "（通过本地代理拉取）" : "";
-      showToast((r.reloaded ? "订阅已更新并热重载" : "订阅已保存") + via);
-      loadProfile();
-      loadProxies();
+      await refreshStatus();
+      await loadProfile();
+      await loadProxies();
+      if (wasFirstSub) {
+        go("home");
+        showToast("订阅导入成功！点击「立即连接」即可启航" + via);
+      } else {
+        showToast((r.reloaded ? "订阅已更新并热重载" : "订阅已保存") + via);
+      }
     }
 
     async function refreshSub() {

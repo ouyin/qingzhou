@@ -25,7 +25,7 @@ from pathlib import Path
 # 轻舟 — 独立极简智能代理客户端后端（零第三方依赖）
 # ==============================================================================
 APP_NAME = "轻舟"
-APP_VERSION = "1.4.2"
+APP_VERSION = "1.4.3"
 IS_FROZEN = getattr(sys, "frozen", False)
 BASE_DIR = Path(sys.executable).resolve().parent if IS_FROZEN else Path(__file__).resolve().parent
 RES_DIR = Path(getattr(sys, "_MEIPASS", BASE_DIR)) if IS_FROZEN else BASE_DIR
@@ -1146,7 +1146,7 @@ def start_core() -> dict:
         if not CORE_EXE.exists():
             return {"ok": False, "error": f"未找到内核文件：{CORE_EXE}"}
         if not CONFIG_FILE.exists():
-            return {"ok": False, "error": f"未找到配置文件：{CONFIG_FILE}"}
+            return {"ok": False, "need_subscription": True, "error": "尚未导入订阅，请先前往「订阅与规则」粘贴订阅链接"}
         kill_stale_mihomo()
         cleanup_bad_geoip()
         if not _is_port_free(MIHOMO_HOST, MIHOMO_PORT):
@@ -1321,7 +1321,7 @@ def run_doctor(auto_fix: bool = True) -> dict:
         else:
             items.append({"name": "配置文件", "status": "ok", "detail": "config.yaml 结构正常"})
     else:
-        items.append({"name": "配置文件", "status": "err", "detail": "缺少 config.yaml"})
+        items.append({"name": "订阅配置", "status": "warn", "detail": "尚未导入订阅，请前往「订阅与规则」粘贴订阅链接"})
 
     api_ok = is_api_online()
     if api_ok:
@@ -1730,8 +1730,9 @@ def _start_tray_icon(url: str):
                 try:
                     sp_on = bool(get_sysproxy_status().get("enabled"))
                     running = is_core_running() or is_api_online()
+                    has_cfg = CONFIG_FILE.exists()
                     user32.AppendMenuW(hmenu, MF_STRING, ID_OPEN, "打开轻舟主界面")
-                    user32.AppendMenuW(hmenu, MF_STRING, ID_TOGGLE_CONN, "断开连接" if running else "立即连接")
+                    user32.AppendMenuW(hmenu, MF_STRING, ID_TOGGLE_CONN, "断开连接" if running else ("立即连接" if has_cfg else "去导入订阅"))
                     user32.AppendMenuW(hmenu, MF_STRING, ID_TOGGLE_SYSPROXY, "关闭系统代理" if sp_on else "开启系统代理")
                     user32.AppendMenuW(hmenu, MF_SEPARATOR, 0, None)
                     user32.AppendMenuW(hmenu, MF_STRING, ID_QUIT, "安全退出（关闭代理与内核）")
@@ -1746,6 +1747,8 @@ def _start_tray_icon(url: str):
                             if is_core_running() or is_api_online():
                                 set_sysproxy(False)
                                 stop_core()
+                            elif not CONFIG_FILE.exists():
+                                open_desktop_window(url)
                             else:
                                 set_sysproxy(False)
                                 r = start_core()

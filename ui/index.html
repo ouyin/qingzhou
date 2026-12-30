@@ -303,6 +303,7 @@
     .btn {
       border: 1px solid var(--border); background: var(--surface); color: var(--text);
       padding: 7px 14px; border-radius: 999px; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: 0.14s;
+      white-space: nowrap; flex-shrink: 0;
     }
     .btn:hover { border-color: var(--accent); color: var(--accent); }
     .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
@@ -604,8 +605,8 @@
             <div><div class="dn">桌面与开始菜单图标</div><div class="dd" id="shortcutTxt">生成专属青玉波纹快捷方式</div></div>
             <button class="btn xs primary" id="btnInstallShortcuts">创建图标</button>
           </div>
-          <div class="doc-item" style="flex-direction:column;align-items:stretch;gap:10px;">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+          <div class="doc-item" style="grid-column:1/-1;flex-direction:column;align-items:stretch;gap:10px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
               <div><div class="dn">版本与更新</div><div class="dd" id="updateStatusTxt">点击检查是否有新版本可用</div></div>
               <button class="btn xs primary" id="btnCheckUpdate" type="button">检查更新</button>
             </div>
@@ -1283,6 +1284,10 @@
       document.getElementById("lanAddrTxt").textContent = s.allow_lan ? `局域网地址：${s.lan_ip}:${pPort}` : `允许手机/平板连入 ${pPort}`;
       document.getElementById("shortcutTxt").textContent = s.shortcut_exists ? "桌面图标已就绪（可重新覆盖）" : "生成专属青玉波纹快捷方式";
       document.getElementById("setPinTxt").textContent = s.pinned_node ? `已锁定：${s.pinned_node}` : "IP 锁定保护";
+      const upBox = document.getElementById("updateResultBox");
+      if (state.version && upBox && upBox.style.display === "none") {
+        document.getElementById("updateStatusTxt").textContent = `当前版本 v${state.version} · 点击右侧检查是否有新版本`;
+      }
     }
     document.getElementById("btnToggleAutoStart").addEventListener("click", async () => {
       const r = await api("/api/settings/autostart", { method: "POST", body: JSON.stringify({ enable: !curSettings.autostart }) });

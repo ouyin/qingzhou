@@ -25,7 +25,7 @@ from pathlib import Path
 # 轻舟 — 独立极简智能代理客户端后端（零第三方依赖）
 # ==============================================================================
 APP_NAME = "轻舟"
-APP_VERSION = "1.4.3"
+APP_VERSION = "1.4.4"
 IS_FROZEN = getattr(sys, "frozen", False)
 BASE_DIR = Path(sys.executable).resolve().parent if IS_FROZEN else Path(__file__).resolve().parent
 RES_DIR = Path(getattr(sys, "_MEIPASS", BASE_DIR)) if IS_FROZEN else BASE_DIR
@@ -76,6 +76,12 @@ RULE_MARKER_START = "# >>> QingZhou Custom Rules Start"
 RULE_MARKER_END = "# <<< QingZhou Custom Rules End"
 
 DIRECT_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+REPO_OWNER = "ouyin"
+REPO_NAME = "qingzhou"
+DEFAULT_UPDATE_URLS = (
+    "https://" + f"{REPO_OWNER}.github.io/{REPO_NAME}/latest.json",
+    "https://" + f"github.com/{REPO_OWNER}/{REPO_NAME}/releases/latest/download/latest.json",
+)
 UPDATE_MANIFEST_URL = os.environ.get("QINGZHOU_UPDATE_URL", "").strip()
 
 _lan_ip_cache = ("127.0.0.1", 0.0)
@@ -128,58 +134,62 @@ def _parse_semver(ver: str) -> tuple:
     return tuple(nums[:3])
 
 
-def _get_update_manifest_url() -> str:
+def _get_update_manifest_urls() -> list[str]:
     if UPDATE_MANIFEST_URL:
-        return UPDATE_MANIFEST_URL
+        return [UPDATE_MANIFEST_URL]
     try:
         if PREFS_FILE.exists():
             prefs = json.loads(PREFS_FILE.read_text(encoding="utf-8"))
             url = str(prefs.get("update_url", "")).strip()
             if url:
-                return url
+                return [url]
     except Exception:
         pass
-    return ""
+    return list(DEFAULT_UPDATE_URLS)
 
 
 def check_for_update(timeout: float = 6.0) -> dict:
-    manifest_url = _get_update_manifest_url()
-    if not manifest_url:
+    urls = _get_update_manifest_urls()
+    data = None
+    last_err = ""
+    for manifest_url in urls:
+        try:
+            raw_text, _hdrs, _via_proxy = _fetch_url_with_fallback(
+                manifest_url,
+                {"User-Agent": f"Qingzhou/{APP_VERSION}"},
+                timeout=timeout,
+            )
+            parsed = json.loads(raw_text)
+            if isinstance(parsed, dict) and parsed.get("version"):
+                data = parsed
+                break
+        except Exception as exc:
+            last_err = str(exc)
+            continue
+
+    if not data:
         return {
             "ok": False,
             "current_version": APP_VERSION,
             "has_update": False,
-            "error": "未配置更新清单地址（请设置环境变量 QINGZHOU_UPDATE_URL 或在 user_prefs.json 中填入 update_url）",
+            "error": "无法连接更新源，请先开启代理连接或稍后重试" + (f"（{last_err}）" if last_err else ""),
         }
-    try:
-        raw_text, _hdrs, _via_proxy = _fetch_url_with_fallback(
-            manifest_url,
-            {"User-Agent": f"Qingzhou/{APP_VERSION}"},
-            timeout=timeout,
-        )
-        data = json.loads(raw_text)
-        latest_ver = str(data.get("version", "")).strip().lstrip("vV")
-        has_update = bool(latest_ver) and _parse_semver(latest_ver) > _parse_semver(APP_VERSION)
-        platforms = data.get("platforms") or {}
-        return {
-            "ok": True,
-            "current_version": APP_VERSION,
-            "latest_version": latest_ver,
-            "tag": data.get("tag") or (f"v{latest_ver}" if latest_ver else ""),
-            "has_update": has_update,
-            "force_update": bool(data.get("force_update", False)),
-            "notes": data.get("notes", ""),
-            "release_url": data.get("release_url", ""),
-            "installer": platforms.get("windows-x86_64"),
-            "portable": platforms.get("windows-x86_64-portable"),
-        }
-    except Exception as exc:
-        return {
-            "ok": False,
-            "current_version": APP_VERSION,
-            "has_update": False,
-            "error": str(exc),
-        }
+
+    latest_ver = str(data.get("version", "")).strip().lstrip("vV")
+    has_update = bool(latest_ver) and _parse_semver(latest_ver) > _parse_semver(APP_VERSION)
+    platforms = data.get("platforms") or {}
+    return {
+        "ok": True,
+        "current_version": APP_VERSION,
+        "latest_version": latest_ver,
+        "tag": data.get("tag") or (f"v{latest_ver}" if latest_ver else ""),
+        "has_update": has_update,
+        "force_update": bool(data.get("force_update", False)),
+        "notes": data.get("notes", ""),
+        "release_url": data.get("release_url", ""),
+        "installer": platforms.get("windows-x86_64"),
+        "portable": platforms.get("windows-x86_64-portable"),
+    }
 
 core_proc = None
 core_log_handle = None

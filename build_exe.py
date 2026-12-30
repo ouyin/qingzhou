@@ -95,6 +95,10 @@ def _ensure_pyinstaller(force_upgrade: bool = False) -> int:
 
 
 def main():
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     args = set(sys.argv[1:])
     build_only = "--build-only" in args
     no_pause = "--no-pause" in args or build_only or os.environ.get("CI", "").lower() == "true"

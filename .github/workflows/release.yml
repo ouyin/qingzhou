@@ -105,6 +105,7 @@ jobs:
         run: python build_exe.py --build-only
         env:
           RELEASE_VER: ${{ steps.meta.outputs.version }}
+          PYTHONUTF8: "1"
 
       - name: Package portable ZIP archive
         shell: pwsh
@@ -204,6 +205,7 @@ jobs:
           '@ | python -
         env:
           RELEASE_VER: ${{ steps.meta.outputs.version }}
+          PYTHONUTF8: "1"
           RELEASE_TAG: ${{ steps.meta.outputs.tag }}
           RELEASE_DATE: ${{ steps.meta.outputs.pub_date }}
           ASSET_NAME: ${{ steps.meta.outputs.asset_name }}

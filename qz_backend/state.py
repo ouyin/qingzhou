@@ -13,7 +13,7 @@ from pathlib import Path
 # 轻舟 — 全局常量、路径、共享运行时状态与持久化读写
 # ==============================================================================
 APP_NAME = "轻舟"
-APP_VERSION = "1.5.3"
+APP_VERSION = "1.5.4"
 VALID_UI_STYLES = ("anime", "xianxia", "apocalypse", "cyberpunk", "minimal")
 REGION_KEYWORDS = {
     "香港": ("香港", "HK", "Hong Kong", "HongKong"),

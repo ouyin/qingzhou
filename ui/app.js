@@ -615,7 +615,7 @@ document.getElementById("btnOpenDir").addEventListener("click", async () => {
   }
 });
 document.getElementById("btnImportSub").addEventListener("click", importSub);
-document.getElementById("btnRefreshSub").addEventListener("click", () => refreshSub(""));
+document.getElementById("btnRefreshSub").addEventListener("click", (e) => refreshSub("", e.currentTarget));
 document.getElementById("btnDeleteSub").addEventListener("click", () => deleteSub(""));
 document.getElementById("btnRefreshLogs").addEventListener("click", loadLogs);
 document.getElementById("btnAddDirect").addEventListener("click", () => addCustomRule(document.getElementById("newRuleDomain").value, "DIRECT"));
@@ -1338,7 +1338,7 @@ async function loadProfile() {
           await loadProxies();
         });
         const rfBtn = card.querySelector(".btn-rf");
-        if (rfBtn) rfBtn.addEventListener("click", () => refreshSub(sl.id));
+        if (rfBtn) rfBtn.addEventListener("click", (e) => refreshSub(sl.id, e.currentTarget));
         card.querySelector(".btn-del").addEventListener("click", () => deleteSub(sl.id, sl.name));
         slotsBox.appendChild(card);
       });
@@ -1403,14 +1403,109 @@ async function importSub() {
   }
 }
 
-async function refreshSub(slotId = "") {
+let _pfRefreshStatusTimer = null;
+function setPfRefreshStatus(text, kind = "info", autoHideMs = 0) {
+  const el = document.getElementById("pfRefreshStatus");
+  if (!el) return;
+  if (_pfRefreshStatusTimer) {
+    clearTimeout(_pfRefreshStatusTimer);
+    _pfRefreshStatusTimer = null;
+  }
+  if (!text) {
+    el.style.display = "none";
+    el.textContent = "";
+    return;
+  }
+  el.style.display = "block";
+  el.textContent = text;
+  if (kind === "ok") {
+    el.style.color = "var(--ok)";
+    el.style.borderColor = "rgba(16,185,129,.35)";
+    el.style.background = "rgba(16,185,129,.08)";
+  } else if (kind === "err") {
+    el.style.color = "var(--bad)";
+    el.style.borderColor = "rgba(239,68,68,.38)";
+    el.style.background = "rgba(239,68,68,.08)";
+  } else {
+    el.style.color = "var(--text)";
+    el.style.borderColor = "var(--border)";
+    el.style.background = "var(--surface)";
+  }
+  if (autoHideMs > 0) {
+    _pfRefreshStatusTimer = setTimeout(() => {
+      el.style.display = "none";
+    }, autoHideMs);
+  }
+}
+
+async function refreshSub(slotId = "", btnEl = null) {
+  const topBtn = document.getElementById("btnRefreshSub");
+  const targetBtn = btnEl || topBtn;
+  if (targetBtn && targetBtn.disabled) return;
+  const origText = targetBtn ? targetBtn.textContent : "";
+  if (targetBtn) {
+    targetBtn.disabled = true;
+    targetBtn.textContent = "↻ 刷新中...";
+  }
+  setPfRefreshStatus("↻ 正在拉取最新订阅配置与节点，请稍候...", "info");
   showToast("正在刷新订阅...");
-  const r = await api("/api/subscription/refresh", { method: "POST", body: JSON.stringify({ slot_id: slotId || "" }) });
-  if (!r.ok) return showToast(r.error || "刷新失败", true);
-  const via = r.via_proxy ? "（通过本地代理拉取）" : "";
-  showToast((r.reloaded ? "订阅已刷新并热重载" : "订阅已刷新") + via);
-  loadProfile();
-  loadProxies();
+  try {
+    const r = await api("/api/subscription/refresh", { method: "POST", body: JSON.stringify({ slot_id: slotId || "" }) });
+    if (!r || !r.ok) {
+      const errMsg = (r && r.error) || "刷新失败，请检查网络或订阅链接";
+      setPfRefreshStatus(`✕ 刷新失败：${errMsg}`, "err");
+      showToast(errMsg, true);
+      if (targetBtn && document.body.contains(targetBtn)) {
+        targetBtn.textContent = "✕ 失败";
+        targetBtn.classList.add("danger");
+        setTimeout(() => {
+          if (document.body.contains(targetBtn)) {
+            targetBtn.textContent = origText;
+            targetBtn.classList.remove("danger");
+            targetBtn.disabled = false;
+          }
+        }, 2200);
+      }
+      return;
+    }
+    const via = r.via_proxy ? " · 通过本地代理" : "";
+    const cntPart = typeof r.proxy_count === "number" ? ` · ${r.proxy_count} 节点` : "";
+    const nowStr = new Date().toTimeString().slice(0, 8);
+    const okMsg = `${r.reloaded ? "订阅已刷新并热重载" : "订阅已刷新"}${cntPart}${via}`;
+    setPfRefreshStatus(`✓ ${okMsg}（${nowStr}）`, "ok", 9000);
+    showToast("✓ " + okMsg);
+    await loadProfile();
+    loadProxies();
+    const feedbackBtn = (targetBtn && document.body.contains(targetBtn)) ? targetBtn : topBtn;
+    if (feedbackBtn && document.body.contains(feedbackBtn)) {
+      const restoreTxt = feedbackBtn === topBtn ? "一键刷新" : (origText || "刷新");
+      feedbackBtn.disabled = true;
+      feedbackBtn.textContent = "✓ 已刷新";
+      feedbackBtn.classList.add("primary");
+      setTimeout(() => {
+        if (document.body.contains(feedbackBtn)) {
+          feedbackBtn.textContent = restoreTxt;
+          feedbackBtn.classList.remove("primary");
+          feedbackBtn.disabled = false;
+        }
+      }, 2000);
+    }
+  } catch (e) {
+    const errMsg = (e && e.message) ? e.message : "网络或接口异常";
+    setPfRefreshStatus(`✕ 刷新失败：${errMsg}`, "err");
+    showToast(`刷新失败：${errMsg}`, true);
+    if (targetBtn && document.body.contains(targetBtn)) {
+      targetBtn.textContent = "✕ 失败";
+      targetBtn.classList.add("danger");
+      setTimeout(() => {
+        if (document.body.contains(targetBtn)) {
+          targetBtn.textContent = origText;
+          targetBtn.classList.remove("danger");
+          targetBtn.disabled = false;
+        }
+      }, 2200);
+    }
+  }
 }
 
 async function deleteSub(slotId = "", slotName = "") {

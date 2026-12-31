@@ -216,12 +216,48 @@
       z-index: 2;
       display: flex;
       min-height: 100vh;
+      transition: opacity 0.28s ease, transform 0.28s ease;
     }
+    body::after { transition: opacity 0.28s ease; }
+    body.peek-bg .app-shell {
+      opacity: 0;
+      transform: scale(0.988);
+      pointer-events: none;
+    }
+    body.peek-bg::after { opacity: 0 !important; }
+    .peek-exit-btn {
+      position: fixed;
+      right: 22px;
+      bottom: 22px;
+      z-index: 120;
+      padding: 9px 16px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.55);
+      background: rgba(15, 23, 32, 0.62);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      color: #fff;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.26);
+      opacity: 0;
+      transform: translateY(10px);
+      pointer-events: none;
+      transition: 0.22s ease;
+    }
+    body.peek-bg .peek-exit-btn {
+      opacity: 1;
+      transform: translateY(0);
+      pointer-events: auto;
+    }
+    .peek-exit-btn:hover { background: rgba(13, 148, 136, 0.85); }
+
     .sidebar {
       position: sticky;
       top: 0;
       height: 100vh;
-      width: 216px;
+      width: 218px;
       flex-shrink: 0;
       display: flex;
       flex-direction: column;
@@ -232,6 +268,7 @@
       backdrop-filter: blur(var(--card-blur));
       -webkit-backdrop-filter: blur(var(--card-blur));
       border-right: 1px solid var(--border);
+      box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.28);
       z-index: 40;
     }
     .sidebar-top { display: flex; flex-direction: column; gap: 22px; }
@@ -256,6 +293,7 @@
       padding: 0;
     }
     .nav-pill {
+      position: relative;
       width: 100%;
       text-align: left;
       border: 1px solid transparent;
@@ -266,16 +304,32 @@
       font-size: 13.5px;
       font-weight: 600;
       cursor: pointer;
-      transition: 0.16s;
+      transition: background 0.16s ease, color 0.16s ease, transform 0.16s ease, border-color 0.16s ease;
       display: flex;
       align-items: center;
       gap: 10px;
     }
-    .nav-pill:hover { color: var(--text); background: var(--hover); }
+    .nav-pill .nav-ico { width: 17px; height: 17px; flex-shrink: 0; opacity: 0.82; transition: transform 0.18s ease, opacity 0.18s ease; }
+    .nav-pill:hover { color: var(--text); background: var(--hover); transform: translateX(2px); }
+    .nav-pill:hover .nav-ico { opacity: 1; transform: scale(1.06); }
     .nav-pill.active {
       background: var(--accent-soft);
-      border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+      border-color: color-mix(in srgb, var(--accent) 38%, transparent);
       color: var(--accent);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+    }
+    .nav-pill.active .nav-ico { opacity: 1; }
+    .nav-pill.active::before {
+      content: "";
+      position: absolute;
+      left: 4px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 3.5px;
+      height: 18px;
+      border-radius: 99px;
+      background: var(--accent);
+      box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 65%, transparent);
     }
 
     .sidebar-bottom {
@@ -290,14 +344,21 @@
       flex: 1;
       height: 34px; border-radius: 10px;
       border: 1px solid var(--border); background: var(--surface); color: var(--text);
-      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px;
       font-size: 12px; font-weight: 600; cursor: pointer; transition: 0.15s;
     }
-    .icon-btn:hover { border-color: var(--accent); color: var(--accent); }
+    .icon-btn:hover { border-color: var(--accent); color: var(--accent); transform: translateY(-1px); }
 
     .wrap { position: relative; z-index: 2; flex: 1; min-width: 0; max-width: 1080px; margin: 0 auto; padding: 22px 24px 36px; }
     .page { display: none; flex-direction: column; gap: 16px; }
-    .page.active { display: flex; }
+    .page.active {
+      display: flex;
+      animation: qzPageIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    @keyframes qzPageIn {
+      from { opacity: 0; transform: translateY(7px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
 
     .card {
       background: var(--card);
@@ -306,7 +367,7 @@
       border: 1px solid var(--border);
       border-radius: var(--radius);
       padding: 20px 22px;
-      box-shadow: var(--shadow);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42), var(--shadow);
     }
     @media (max-width: 780px) {
       .app-shell { flex-direction: column; }
@@ -348,23 +409,83 @@
       overflow: hidden;
     }
     .hero-mascot {
-      width: 146px;
-      height: 146px;
+      position: relative;
+      width: 150px;
+      height: 150px;
       display: grid;
       place-items: center;
       flex-shrink: 0;
+      cursor: pointer;
+      user-select: none;
       animation: qzFloat 4.2s ease-in-out infinite;
+    }
+    .hero-mascot::before {
+      content: "";
+      position: absolute;
+      inset: -7px;
+      border-radius: 50%;
+      background: conic-gradient(from 0deg, transparent 8%, var(--accent) 45%, transparent 68%, var(--ok) 92%, transparent 100%);
+      -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+      mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
+      opacity: 0.22;
+      animation: qzSpin 10s linear infinite;
+      transition: opacity 0.35s ease;
+      pointer-events: none;
+    }
+    .hero.is-connected .hero-mascot::before {
+      opacity: 0.9;
+      animation-duration: 5.2s;
+    }
+    .hero-mascot.pulse::after {
+      content: "";
+      position: absolute;
+      inset: -4px;
+      border-radius: 50%;
+      border: 2px solid var(--accent);
+      animation: qzRipple 0.75s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+      pointer-events: none;
     }
     .hero-mascot img {
       width: 146px;
       height: 146px;
       object-fit: cover;
       border-radius: 50%;
+      border: 2.5px solid rgba(255, 255, 255, 0.68);
       filter: drop-shadow(0 8px 18px rgba(13, 148, 136, 0.22));
+      transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
     }
+    .hero-mascot:hover img { transform: scale(1.045); }
+    .hero-mascot:active img { transform: scale(1.08, 0.93); }
+    .mascot-tip {
+      position: absolute;
+      bottom: calc(100% + 6px);
+      left: 50%;
+      transform: translate(-50%, 6px) scale(0.94);
+      white-space: nowrap;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.94);
+      color: var(--text);
+      border: 1px solid var(--accent);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
+      font-size: 11.5px;
+      font-weight: 700;
+      opacity: 0;
+      pointer-events: none;
+      transition: 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+      z-index: 10;
+    }
+    .mascot-tip.show { opacity: 1; transform: translate(-50%, 0) scale(1); }
     @keyframes qzFloat {
       0%, 100% { transform: translateY(0); }
       50% { transform: translateY(-6px); }
+    }
+    @keyframes qzSpin {
+      to { transform: rotate(360deg); }
+    }
+    @keyframes qzRipple {
+      from { opacity: 0.85; transform: scale(0.96); }
+      to { opacity: 0; transform: scale(1.32); }
     }
     @media (max-width: 780px) {
       .hero { grid-template-columns: 1fr; }
@@ -379,28 +500,42 @@
     }
     .state-pill.on { background: var(--ok-soft); color: var(--ok); }
     .state-pill .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+    .state-pill.on .dot { box-shadow: 0 0 0 3px var(--ok-soft); animation: qzDotPulse 2s ease-in-out infinite; }
+    @keyframes qzDotPulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.55; }
+    }
     .hero-title { margin: 0; font-size: 28px; font-weight: 800; letter-spacing: -0.5px; }
     .hero-desc { margin: 0; font-size: 13.5px; color: var(--muted); }
-    .hero-meta { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); margin-top: 4px; }
-    .hero-meta strong { color: var(--text); }
+    .hero-meta { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; font-size: 12.5px; color: var(--muted); margin-top: 4px; }
+    .hero-meta strong { color: var(--text); display: inline-flex; align-items: center; }
 
-    .hero-right { display: flex; flex-direction: column; align-items: flex-end; gap: 14px; }
+    .hero-right { display: flex; flex-direction: column; align-items: flex-end; gap: 11px; }
     .cta-connect {
       width: 100%; max-width: 280px;
-      padding: 18px 26px; border-radius: 18px; border: 1px solid var(--border);
+      padding: 17px 26px; border-radius: 18px; border: 1px solid var(--border);
       background: var(--surface); color: var(--text);
       font-size: 16px; font-weight: 800; cursor: pointer;
-      display: flex; align-items: center; justify-content: center; gap: 12px;
+      display: flex; align-items: center; justify-content: center; gap: 10px;
       transition: 0.2s;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5);
     }
-    .cta-connect:hover { border-color: var(--accent); transform: translateY(-1px); }
+    .cta-connect:hover { border-color: var(--accent); transform: translateY(-1.5px); }
     .cta-connect.on {
-      background: linear-gradient(135deg, var(--accent), #14b8a6);
+      background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 72%, #14b8a6));
       border-color: transparent; color: var(--accent-ink);
-      box-shadow: 0 10px 28px rgba(45, 212, 191, 0.30);
+      box-shadow: 0 10px 26px color-mix(in srgb, var(--accent) 34%, transparent);
     }
-    .speed-mini { display: flex; gap: 18px; font-size: 13px; color: var(--muted); }
-    .speed-mini strong { color: var(--text); font-size: 15px; }
+    .speed-mini { display: flex; gap: 16px; font-size: 12.5px; color: var(--muted); }
+    .speed-mini strong { color: var(--text); font-size: 14.5px; }
+    .hero-spark {
+      width: 100%;
+      max-width: 280px;
+      height: 32px;
+      border-radius: 10px;
+      overflow: visible;
+      opacity: 0.92;
+    }
 
     .scene-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
     .scene-card {
@@ -452,15 +587,31 @@
       padding: 7px 15px; border-radius: 999px; font-size: 13px; font-weight: 600; cursor: pointer;
     }
     .tab-pill.active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-    .nodes { display: grid; grid-template-columns: repeat(auto-fill, minmax(205px, 1fr)); gap: 11px; }
+    .nodes { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 11px; }
     .node {
       background: var(--card); border: 1.5px solid var(--border); border-radius: 16px;
-      padding: 14px; cursor: pointer; display: flex; flex-direction: column; gap: 12px; transition: 0.14s;
+      padding: 14px; cursor: pointer; display: flex; flex-direction: column; gap: 12px; transition: 0.16s;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38);
     }
-    .node:hover { border-color: var(--accent); background: var(--hover); }
-    .node.selected { border-color: var(--accent); background: var(--accent-soft); }
-    .node-name { font-size: 13.5px; font-weight: 650; word-break: break-word; }
+    .node:hover { border-color: var(--accent); background: var(--hover); transform: translateY(-2px); }
+    .node.selected { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 16%, transparent); }
+    .node-name { font-size: 13.5px; font-weight: 650; word-break: break-word; display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
     .node-bot { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; color: var(--muted); }
+    .reg-badge {
+      display: inline-flex; align-items: center; justify-content: center;
+      padding: 1px 6px; border-radius: 6px; font-size: 10.5px; font-weight: 800;
+      letter-spacing: 0.4px; line-height: 1.45; flex-shrink: 0; margin-right: 4px;
+      background: var(--accent-soft); color: var(--accent);
+      border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+    }
+    .reg-hk { background: rgba(13, 148, 136, 0.14); color: #0f766e; }
+    .reg-jp { background: rgba(244, 63, 94, 0.13); color: #be123c; }
+    .reg-sg { background: rgba(16, 185, 129, 0.14); color: #047857; }
+    .reg-tw { background: rgba(99, 102, 241, 0.14); color: #4338ca; }
+    .reg-us { background: rgba(14, 165, 233, 0.14); color: #0369a1; }
+    .reg-kr { background: rgba(139, 92, 246, 0.14); color: #6d28d9; }
+    .reg-eu { background: rgba(217, 119, 6, 0.14); color: #b45309; }
+    .reg-auto { background: rgba(100, 116, 139, 0.14); color: #475569; }
     .ping { font-weight: 700; color: var(--accent); cursor: pointer; }
     .ping-ok { color: var(--ok); }
     .ping-warn { color: var(--warn); }
@@ -524,22 +675,38 @@
         </div>
 
         <nav class="nav-pills">
-          <button class="nav-pill active" data-page="home">总览</button>
-          <button class="nav-pill" data-page="nodes">节点</button>
-          <button class="nav-pill" data-page="context">流量上下文</button>
-          <button class="nav-pill" data-page="profile">订阅与规则</button>
-          <button class="nav-pill" data-page="appearance">外观设置</button>
+          <button class="nav-pill active" data-page="home">
+            <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+            <span>总览</span>
+          </button>
+          <button class="nav-pill" data-page="nodes">
+            <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8"/><path d="M12 3a14.5 14.5 0 0 0 0 18 14.5 14.5 0 0 0 0-18"/></svg>
+            <span>节点</span>
+          </button>
+          <button class="nav-pill" data-page="context">
+            <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg>
+            <span>流量上下文</span>
+          </button>
+          <button class="nav-pill" data-page="profile">
+            <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 4v5c0 5-3.2 7.8-7 9-3.8-1.2-7-4-7-9V7l7-4z"/><path d="M9 12l2 2 4-4"/></svg>
+            <span>订阅与规则</span>
+          </button>
+          <button class="nav-pill" data-page="appearance">
+            <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 9 9c0-1.4-1.1-2.5-2.5-2.5H16a2 2 0 0 1-2-2V5.5C14 4.1 13.1 3 12 3z"/><circle cx="7.5" cy="10.5" r="1"/><circle cx="10.5" cy="7.5" r="1"/><circle cx="7.5" cy="14.5" r="1"/></svg>
+            <span>外观设置</span>
+          </button>
         </nav>
       </div>
 
       <div class="sidebar-bottom">
-        <button class="icon-btn" id="btnQuit" title="安全退出（自动关闭代理与内核）" style="color:var(--bad);width:100%;justify-content:center;"><span>⏻</span><span class="btn-lbl">安全退出</span></button>
+        <button class="icon-btn" id="btnPeekBg" title="隐藏面板欣赏完整主题壁纸（按 Esc 恢复）"><span>👁</span><span class="btn-lbl">赏壁纸</span></button>
+        <button class="icon-btn" id="btnQuit" title="安全退出（自动关闭代理与内核）" style="color:var(--bad);"><span>⏻</span><span class="btn-lbl">退出</span></button>
       </div>
     </aside>
 
     <main class="wrap">
       <section id="page-home" class="page active">
-      <div class="card hero">
+      <div id="heroCard" class="card hero">
         <div class="hero-left">
           <div id="statePill" class="state-pill"><span class="dot"></span><span id="stateText">已断开</span></div>
           <h1 id="heroTitle" class="hero-title">准备就绪</h1>
@@ -550,7 +717,8 @@
             <span>运行时长：<strong id="heroUp">-</strong></span>
           </div>
         </div>
-        <div class="hero-mascot">
+        <div class="hero-mascot" id="heroMascot" title="点我互动一下~">
+          <div id="mascotTip" class="mascot-tip">轻舟待命中~</div>
           <img src="/api/mascot" alt="轻舟吉祥物少女" />
         </div>
         <div class="hero-right">
@@ -560,6 +728,16 @@
             <span>↑ <strong id="spdUp">0 B/s</strong></span>
             <span>连接 <strong id="spdActive">0</strong></span>
           </div>
+          <svg id="heroSpark" class="hero-spark" viewBox="0 0 240 34" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="qzWaveGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.34" />
+                <stop offset="100%" stop-color="var(--accent)" stop-opacity="0.0" />
+              </linearGradient>
+            </defs>
+            <path id="heroSparkArea" fill="url(#qzWaveGrad)" d="M0,32 L240,32 L240,34 L0,34 Z" />
+            <path id="heroSparkLine" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linecap="round" d="M0,32 L240,32" />
+          </svg>
         </div>
       </div>
 
@@ -815,8 +993,8 @@
 
       <div class="card">
         <div class="card-hd"><h3>桌面看板娘（桌宠）</h3><button class="btn xs primary" id="btnTogglePet">已开启</button></div>
-        <div style="font-size:13.5px;font-weight:600;margin-bottom:4px;">多风格专属 Q 版看板娘 · 零第三方依赖</div>
-        <div class="sub">自动匹配当前主题专属立绘（二次元 / 仙侠御剑 / 末世电台 / 赛博霓虹）；支持左键拖拽、单击网速气泡、双击唤起主界面、右键快捷菜单。</div>
+        <div style="font-size:13.5px;font-weight:600;margin-bottom:4px;">多风格 Q 弹互动看板娘 · 零第三方依赖</div>
+        <div class="sub">支持点头部「摸头杀 ♥ 飘爱心」、点身体看网速、连戳晕乎乎彩蛋、未连接打瞌睡飘 zZz、拖到屏幕左右边缘自动「半藏探头」、按住 <code>Ctrl + 滚轮</code> 无极缩放大小。</div>
         <div style="margin-top:14px;max-width:460px;">
           <div class="row" style="justify-content:space-between;margin-bottom:6px;">
             <span style="font-size:13px;font-weight:600;">桌宠大小</span>
@@ -868,6 +1046,7 @@
   </main>
   </div>
 
+  <button id="btnExitPeek" class="peek-exit-btn" type="button">✨ 恢复界面 (Esc)</button>
   <div id="toast" class="toast"></div>
 
   <script>
@@ -888,6 +1067,86 @@
       return h > 0 ? `${h}h ${m}m` : (m > 0 ? `${m}m ${sec}s` : `${sec}s`);
     };
     const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+
+    const REGION_RULES = [
+      { code: "HK", cls: "reg-hk", re: /香港|\bHK\b|Hong\s*Kong/i, stripPrefix: /^HK\s+(?=[\u4e00-\u9fa5])/i },
+      { code: "JP", cls: "reg-jp", re: /日本|\bJP\b|Japan|东京|大阪/i, stripPrefix: /^JP\s+(?=[\u4e00-\u9fa5])/i },
+      { code: "SG", cls: "reg-sg", re: /新加坡|\bSG\b|Singapore|狮城/i, stripPrefix: /^SG\s+(?=[\u4e00-\u9fa5])/i },
+      { code: "TW", cls: "reg-tw", re: /台湾|\bTW\b|Taiwan|台北/i, stripPrefix: /^TW\s+(?=[\u4e00-\u9fa5])/i },
+      { code: "US", cls: "reg-us", re: /美国|\bUS\b|United\s*States|洛杉矶|硅谷|西雅图/i, stripPrefix: /^US\s+(?=[\u4e00-\u9fa5])/i },
+      { code: "KR", cls: "reg-kr", re: /韩国|\bKR\b|Korea|首尔/i, stripPrefix: /^KR\s+(?=[\u4e00-\u9fa5])/i },
+      { code: "UK", cls: "reg-eu", re: /英国|\b(UK|GB)\b|伦敦/i, stripPrefix: /^(UK|GB)\s+(?=[\u4e00-\u9fa5])/i },
+      { code: "EU", cls: "reg-eu", re: /德国|法国|荷兰|欧洲|\b(DE|FR|NL|EU)\b|法兰克福/i, stripPrefix: /^(DE|FR|NL|EU)\s+(?=[\u4e00-\u9fa5])/i },
+      { code: "AUTO", cls: "reg-auto", re: /^(自动|故障|直连|DIRECT|REJECT|全局)/i, stripPrefix: null },
+    ];
+
+    function formatNodeHtml(rawName) {
+      let s = String(rawName ?? "").replace(/\uD83C[\uDDE6-\uDDFF]/g, "").replace(/[\uFE0E\uFE0F\u200B-\u200D]/g, "").replace(/\s+/g, " ").trim();
+      if (!s || s === "-") return "-";
+      for (const r of REGION_RULES) {
+        if (r.re.test(s)) {
+          if (r.stripPrefix) s = s.replace(r.stripPrefix, "").trim();
+          return `<span class="reg-badge ${r.cls}">${r.code}</span><span>${esc(s)}</span>`;
+        }
+      }
+      return `<span>${esc(s)}</span>`;
+    }
+
+    const _spdHist = Array(26).fill(0);
+    let _wavePhase = 0;
+    function updateSparkline(downBps, upBps, connected) {
+      const lineEl = document.getElementById("heroSparkLine");
+      const areaEl = document.getElementById("heroSparkArea");
+      if (!lineEl || !areaEl) return;
+      _wavePhase += 0.65;
+      const total = Math.max(0, Number(downBps || 0) + Number(upBps || 0));
+      _spdHist.push(total);
+      if (_spdHist.length > 26) _spdHist.shift();
+      const W = 240, H = 34, base = 30, topPad = 4;
+      const maxVal = Math.max(..._spdHist, 16 * 1024);
+      const pts = _spdHist.map((v, idx) => {
+        const x = (idx / (_spdHist.length - 1)) * W;
+        const norm = v > 0 ? Math.pow(Math.min(1, v / maxVal), 0.55) : 0;
+        const idleWave = connected ? (Math.sin(_wavePhase + idx * 0.45) * 1.3 + 1.6) : 0;
+        const y = Math.max(topPad, base - norm * (base - topPad) - (v > 0 ? 1.5 : idleWave));
+        return [Number(x.toFixed(1)), Number(y.toFixed(1))];
+      });
+      let d = `M${pts[0][0]},${pts[0][1]}`;
+      for (let i = 1; i < pts.length; i++) {
+        const mx = ((pts[i - 1][0] + pts[i][0]) / 2).toFixed(1);
+        const my = ((pts[i - 1][1] + pts[i][1]) / 2).toFixed(1);
+        d += ` Q${pts[i - 1][0]},${pts[i - 1][1]} ${mx},${my}`;
+      }
+      const last = pts[pts.length - 1];
+      d += ` L${last[0]},${last[1]}`;
+      lineEl.setAttribute("d", d);
+      areaEl.setAttribute("d", `${d} L${W},${H} L0,${H} Z`);
+    }
+
+    const MASCOT_TIPS = {
+      anime: ["轻舟全速护航中~", "摸摸头，今天也顺风顺水~", "双击桌面上的我也能打开这里哦~"],
+      xianxia: ["御剑乘风，仙途顺遂~", "灵脉清朗，道友尽管畅游~", "仙风拂面，今日宜冲浪~"],
+      apocalypse: ["信号满格，安全信道值守中~", "荒原电台一切正常，指挥官~", "补给充足，随时出发~"],
+      cyberpunk: ["神经链路同步率 100%~", "量子隧道已锁定最优频段~", "全息核心运转良好~"],
+      minimal: ["连接稳定，专注高效办公~", "智能分流规则已就绪~"],
+    };
+    let _mascotTipTimer = null;
+    function triggerMascotPulse(tipText = "") {
+      const box = document.getElementById("heroMascot");
+      const tip = document.getElementById("mascotTip");
+      if (box) {
+        box.classList.remove("pulse");
+        void box.offsetWidth;
+        box.classList.add("pulse");
+      }
+      if (tip && tipText) {
+        tip.textContent = tipText;
+        tip.classList.add("show");
+        clearTimeout(_mascotTipTimer);
+        _mascotTipTimer = setTimeout(() => tip.classList.remove("show"), 2600);
+      }
+    }
+
     const showToast = (msg, isErr = false) => {
       const el = document.getElementById("toast");
       el.textContent = msg;
@@ -1074,6 +1333,30 @@
       loadBgInfo();
       showToast("已恢复默认背景图");
     });
+    const setPeekBg = (on) => {
+      document.body.classList.toggle("peek-bg", !!on);
+    };
+    document.getElementById("btnPeekBg").addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (curStyle === "minimal") return showToast("极简办公风格无背景壁纸，可先切换到其他主题~");
+      setPeekBg(true);
+    });
+    document.getElementById("btnExitPeek").addEventListener("click", (e) => {
+      e.stopPropagation();
+      setPeekBg(false);
+    });
+    document.addEventListener("click", () => {
+      if (document.body.classList.contains("peek-bg")) setPeekBg(false);
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && document.body.classList.contains("peek-bg")) setPeekBg(false);
+    });
+    document.getElementById("heroMascot").addEventListener("click", () => {
+      const pool = MASCOT_TIPS[curStyle] || MASCOT_TIPS.anime;
+      const connected = state.core_running && ((state.sysproxy && state.sysproxy.enabled) || state.tun_enabled);
+      const msg = connected ? pool[Math.floor(Math.random() * pool.length)] : "点右侧按钮就可以启航啦~";
+      triggerMascotPulse(msg);
+    });
     document.getElementById("btnQuit").addEventListener("click", async () => {
       await api("/api/quit", { method: "POST" });
       window.close();
@@ -1084,6 +1367,7 @@
       showToast("正在切换场景...");
       const r = await api("/api/scene", { method: "POST", body: JSON.stringify({ scene: b.dataset.scene }) });
       if (!r.ok) return showToast(r.error || "切换失败", true);
+      triggerMascotPulse(r.message || "场景已切换~");
       showToast(r.message || "场景已切换");
       await refreshStatus();
       await loadProxies();
@@ -1100,6 +1384,7 @@
     document.getElementById("btnRefreshNodes").addEventListener("click", loadProxies);
     document.querySelectorAll("button[data-period]").forEach(b => b.addEventListener("click", () => {
       curPeriod = b.dataset.period;
+      document.querySelectorAll("button[data-period]").forEach(x => x.classList.toggle("primary", x.dataset.period === curPeriod));
       loadTraffic();
     }));
     document.getElementById("btnResetTraffic").addEventListener("click", async () => {
@@ -1175,6 +1460,8 @@
       const tunOn = !!state.tun_enabled;
       const hasConfig = state.config_exists !== false;
       const connected = state.core_running && (pOn || tunOn);
+      const heroCard = document.getElementById("heroCard");
+      if (heroCard) heroCard.classList.toggle("is-connected", !!connected);
       document.getElementById("statePill").className = "state-pill" + (connected ? " on" : "");
       document.getElementById("stateText").textContent = !hasConfig ? "待导入订阅" : (connected ? "已连接" : (state.core_running ? "内核就绪" : "已断开"));
       document.getElementById("heroTitle").textContent = !hasConfig ? "欢迎使用轻舟" : (connected ? "轻舟已启航" : "准备就绪");
@@ -1193,7 +1480,9 @@
       bTun.className = "btn" + (tunOn ? " primary" : "");
       document.getElementById("tunDesc").textContent = "全局接管所有软件、游戏与命令行（开启需管理员权限，日常用系统代理即可）";
       document.getElementById("heroMode").textContent = { rule: "规则", global: "全局", direct: "直连" }[state.mode] || state.mode;
+      document.querySelectorAll("button[data-mode]").forEach(b => b.classList.toggle("primary", b.dataset.mode === state.mode));
       document.getElementById("heroUp").textContent = fmtUp(state.uptime_sec);
+      if (!state.api_online) document.getElementById("heroNode").textContent = "-";
       const btn = document.getElementById("btnConnect");
       btn.className = "cta-connect" + ((connected || !hasConfig) ? " on" : "");
       btn.innerHTML = !hasConfig ? "<span>导入订阅</span>" : (connected ? "<span>断开连接</span>" : "<span>立即连接</span>");
@@ -1202,6 +1491,7 @@
       document.getElementById("spdDown").textContent = fmtBytes(sp.down) + "/s";
       document.getElementById("spdUp").textContent = fmtBytes(sp.up) + "/s";
       document.getElementById("spdActive").textContent = sp.active || 0;
+      updateSparkline(sp.down || 0, sp.up || 0, connected);
       document.getElementById("tileTotal").textContent = fmtBytes((state.total_up || 0) + (state.total_down || 0));
       document.getElementById("tileHosts").textContent = state.host_count || 0;
       document.getElementById("tileRules").textContent = `${state.rule_count_custom || 0} 条`;
@@ -1220,9 +1510,11 @@
       if (state.config_exists === false) {
         return guideToSubscription("请先粘贴订阅链接，导入后即可一键连接");
       }
+      triggerMascotPulse();
       const connected = state.core_running && ((state.sysproxy && state.sysproxy.enabled) || state.tun_enabled);
       if (connected) {
         await api("/api/disconnect", { method: "POST" });
+        triggerMascotPulse("先休息一会儿~");
         showToast("已断开连接（系统代理与 TUN 已关闭）");
       } else {
         showToast("正在连接...");
@@ -1231,6 +1523,7 @@
           if (r.need_subscription) return guideToSubscription("请先粘贴订阅链接，导入后即可一键连接");
           showToast(r.error || "连接失败", true);
         } else {
+          triggerMascotPulse("启航成功，一路顺风~");
           showToast("连接成功");
         }
       }
@@ -1283,7 +1576,7 @@
       types = r.types || {};
       if (!groups.length) return;
       if (!activeGroup || !groups.some(g => g.name === activeGroup)) activeGroup = groups[0].name;
-      document.getElementById("heroNode").textContent = groups[0].now || "-";
+      document.getElementById("heroNode").innerHTML = groups[0].now ? formatNodeHtml(groups[0].now) : "-";
       renderProxies();
     }
 
@@ -1309,7 +1602,7 @@
         const card = document.createElement("div");
         card.className = "node" + (selected ? " selected" : "");
         card.innerHTML = `
-          <div class="node-name">${esc(name)}</div>
+          <div class="node-name">${formatNodeHtml(name)}</div>
           <div class="node-bot">
             <span>${esc(types[name] || "Proxy")}${selected ? " · 使用中" : ""}</span>
             <span class="ping ${cls}">${d > 0 ? d + " ms" : (d < 0 ? "超时" : "测速")}</span>
@@ -1406,6 +1699,7 @@
     }
 
     async function loadTraffic() {
+      document.querySelectorAll("button[data-period]").forEach(x => x.classList.toggle("primary", x.dataset.period === curPeriod));
       let t;
       try { t = await api(`/api/traffic?period=${curPeriod}`); } catch { return; }
       const total = (t.total_up || 0) + (t.total_down || 0);
@@ -1438,7 +1732,7 @@
       const maxN = Math.max(...nodes.map(x => x.total), 1);
       document.getElementById("rankNodes").innerHTML = nodes.length ? nodes.slice(0, 5).map(n => `
         <div class="rank-item">
-          <div class="row" style="justify-content:space-between;font-size:12.5px;"><strong>${esc(n.node)}</strong><span class="muted">${fmtBytes(n.total)}</span></div>
+          <div class="row" style="justify-content:space-between;font-size:12.5px;"><strong style="display:inline-flex;align-items:center;">${formatNodeHtml(n.node)}</strong><span class="muted">${fmtBytes(n.total)}</span></div>
           <div class="rank-bar"><div style="width:${(n.total / maxN) * 100}%"></div></div>
         </div>`).join("") : `<div class="sub">产生流量后自动显示节点占用</div>`;
 
@@ -1454,7 +1748,7 @@
         const tr = document.createElement("tr");
         tr.innerHTML = `
           <td><strong>${esc(h.host)}</strong></td>
-          <td><div class="chain"><span class="chip">${esc(h.last_app || "浏览器")}</span><span>→</span><span class="chip">${esc(h.last_rule)}</span><span>→</span><span class="chip ${cls}">${esc(h.last_node)}</span></div></td>
+          <td><div class="chain"><span class="chip">${esc(h.last_app || "浏览器")}</span><span>→</span><span class="chip">${esc(h.last_rule)}</span><span>→</span><span class="chip ${cls}">${formatNodeHtml(h.last_node)}</span></div></td>
           <td><strong>${fmtBytes(h.total)}</strong></td>
           <td><div class="row" style="gap:6px;"><button class="btn xs btn-d">直连</button><button class="btn xs btn-p">代理</button></div></td>`;
         tr.querySelector(".btn-d").addEventListener("click", () => addCustomRule(h.host, "DIRECT"));

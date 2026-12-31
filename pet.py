@@ -588,6 +588,7 @@ def start_pet(
             # 连戳计数 & 主动喝彩冷却
             "poke_times": [],
             "last_speed_cheer_ts": 0.0,
+            "shown_alerts": {},
             "last_hour_greet": datetime.datetime.now().hour,
             # 动态粒子列表
             "particles": [],
@@ -714,6 +715,16 @@ def start_pet(
                     st["bubble_text"] = f"全速乘风破浪中~ ↓ {_fmt_speed(st['down'])}"
                     st["bubble_until"] = now + 3.4
                     _spawn_particles("star", 3)
+
+            alert_msg = str(info.get("alert") or "").strip()
+            if alert_msg and now >= st["bubble_until"]:
+                prev_alert_ts = st["shown_alerts"].get(alert_msg, 0.0)
+                if (now - prev_alert_ts) > 1800.0:
+                    st["shown_alerts"][alert_msg] = now
+                    st["bubble_text"] = alert_msg
+                    st["bubble_until"] = now + 4.8
+                    _trigger_bounce(0.13)
+                    _spawn_particles("heart", 3)
 
             # 整点时段陪伴轻问候（仅在气泡空闲且跨入关键时段时触发一次）
             cur_h = datetime.datetime.now().hour

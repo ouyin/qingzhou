@@ -12,15 +12,33 @@ try:
 except Exception:
     pass
 
+_backend_hidden = []
+try:
+    _backend_hidden = collect_submodules('qz_backend')
+except Exception:
+    pass
+
 a = Analysis(
     [str(BASE_DIR / 'app.py')],
-    pathex=[],
+    pathex=[str(BASE_DIR)],
     binaries=[],
     datas=[
         (str(BASE_DIR / 'ui'), 'ui'),
         (str(BASE_DIR / 'core' / 'mihomo.exe'), 'core'),
     ] + _webview_datas,
-    hiddenimports=['clr', 'pythonnet', 'webview', 'webview.platforms.edgechromium'] + _webview_hidden,
+    hiddenimports=[
+        'clr',
+        'pythonnet',
+        'webview',
+        'webview.platforms.edgechromium',
+        'qz_backend',
+        'qz_backend.state',
+        'qz_backend.icons',
+        'qz_backend.core_sys',
+        'qz_backend.subs_rules',
+        'qz_backend.updater',
+        'qz_backend.desktop_shell',
+    ] + _webview_hidden + _backend_hidden,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

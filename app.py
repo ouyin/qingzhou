@@ -24,7 +24,7 @@ from qz_backend import updater
 # 轻舟 — 独立极简智能代理客户端入口（HTTP API 路由 + 启动生命周期）
 # ==============================================================================
 APP_NAME = "轻舟"
-APP_VERSION = "1.5.5"
+APP_VERSION = "1.5.6"
 st.APP_NAME = APP_NAME
 st.APP_VERSION = APP_VERSION
 

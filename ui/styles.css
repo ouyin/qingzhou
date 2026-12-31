@@ -1,7 +1,7 @@
 :root {
   --card-alpha: 0.44;
   --card-blur: 6px;
-  --bg-url: url('/api/bg');
+  --bg-url: none;
   --bg: #0c1316;
   --bg-glow: radial-gradient(900px 420px at 50% -120px, rgba(45, 212, 191, 0.12), transparent 65%);
   --card: rgba(14, 24, 32, var(--card-alpha));

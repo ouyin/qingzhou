@@ -177,11 +177,11 @@ async function loadBgInfo() {
 
 const STYLE_LABELS = { anime: "二次元", xianxia: "仙侠古风", apocalypse: "末世废土", cyberpunk: "赛博科技", minimal: "极简办公" };
 const PAGE_LABELS = { home: "总览控制台", nodes: "节点切换", context: "流量上下文", profile: "订阅与规则", appearance: "外观设置" };
-let curStyle = localStorage.getItem("qz_style") || "anime";
-let curTheme = localStorage.getItem("qz_theme") === "dark" ? "dark" : "light";
+let curStyle = (window.__QZ_STYLE__ && STYLE_LABELS[window.__QZ_STYLE__]) ? window.__QZ_STYLE__ : (localStorage.getItem("qz_style") || "anime");
+let curTheme = (window.__QZ_THEME__ === "dark" || (!window.__QZ_THEME__ && localStorage.getItem("qz_theme") === "dark")) ? "dark" : "light";
 let customBgVer = 0;
-let _lastAppliedBgKey = "";
-let _lastAppliedMascotStyle = "";
+let _lastAppliedBgKey = window.__QZ_STYLE__ ? (curStyle === "minimal" ? "minimal" : `${curStyle}:${customBgVer}`) : "";
+let _lastAppliedMascotStyle = window.__QZ_STYLE__ ? curStyle : "";
 let _styleSaveTimer = null;
 let _themeSaveTimer = null;
 const _preloadedAssets = [];

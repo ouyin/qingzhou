@@ -24,7 +24,7 @@ from qz_backend import updater
 # 轻舟 — 独立极简智能代理客户端入口（HTTP API 路由 + 启动生命周期）
 # ==============================================================================
 APP_NAME = "轻舟"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.5.1"
 st.APP_NAME = APP_NAME
 st.APP_VERSION = APP_VERSION
 
@@ -234,9 +234,31 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"error": "ui/index.html 不存在"}, 404)
                 return
             html_text = st.UI_FILE.read_text(encoding="utf-8")
+            prefs = st.load_prefs()
+            init_style = str(prefs.get("ui_style") or "anime").strip().lower()
+            if init_style not in st.VALID_UI_STYLES:
+                init_style = "anime"
+            init_theme = "dark" if str(prefs.get("ui_theme") or "light").strip().lower() == "dark" else "light"
+            init_bg_css = "none" if init_style == "minimal" else f"url('/api/bg?style={init_style}&theme={init_theme}')"
+            html_text = html_text.replace(
+                '<html lang="zh-CN" data-theme="light">',
+                f'<html lang="zh-CN" data-theme="{init_theme}" data-style="{init_style}">',
+                1,
+            )
+            html_text = html_text.replace(
+                'src="/api/mascot"',
+                f'src="/api/mascot?style={init_style}"',
+                1,
+            )
             qs = urllib.parse.parse_qs(parsed.query)
             is_fl = "true" if (st.webview_window is not None and qs.get("frameless") == ["1"]) else "false"
-            token_script = f"<script>window.__QZ_TOKEN__ = {json.dumps(st.WEB_TOKEN)}; window.__QZ_FRAMELESS__ = {is_fl};</script></head>"
+            token_script = (
+                f"<style id=\"qz-boot-theme\">:root{{--bg-url:{init_bg_css};}}</style>"
+                f"<script>window.__QZ_TOKEN__ = {json.dumps(st.WEB_TOKEN)}; "
+                f"window.__QZ_FRAMELESS__ = {is_fl}; "
+                f"window.__QZ_STYLE__ = {json.dumps(init_style)}; "
+                f"window.__QZ_THEME__ = {json.dumps(init_theme)};</script></head>"
+            )
             if "</head>" in html_text:
                 html_text = html_text.replace("</head>", token_script, 1)
             else:

@@ -70,6 +70,14 @@ ROAM_END_QUOTES = [
     "嘿咻~ 新据点占领完毕~",
     "飘累啦，先在这儿歇会儿~",
 ]
+ROAM_PAUSE_QUOTES = [
+    "这边有什么好玩的呀？",
+    "东张西望中...",
+    "发现一个新角落！",
+    "瞅瞅你在忙啥呢~",
+    "嘿嘿，继续往前逛~",
+    "这里风景不错，再往前看看~",
+]
 
 STYLE_QUOTES = {
     "xianxia": {
@@ -378,6 +386,7 @@ def start_pet(
         gdiplus.GdipSetTextRenderingHint.argtypes = [ctypes.c_void_p, ctypes.c_int]
         gdiplus.GdipTranslateWorldTransform.argtypes = [ctypes.c_void_p, ctypes.c_float, ctypes.c_float, ctypes.c_int]
         gdiplus.GdipRotateWorldTransform.argtypes = [ctypes.c_void_p, ctypes.c_float, ctypes.c_int]
+        gdiplus.GdipScaleWorldTransform.argtypes = [ctypes.c_void_p, ctypes.c_float, ctypes.c_float, ctypes.c_int]
         gdiplus.GdipResetWorldTransform.argtypes = [ctypes.c_void_p]
         gdiplus.GdipDrawImageRectI.argtypes = [
             ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int
@@ -607,11 +616,15 @@ def start_pet(
             "edge_peek_enabled": True,
             "dock_side": "",       # "", "left", "right"
             "peek_offset": 0.0,    # 当前实际水平探头偏移 px
-            # 自主屏幕漫游（隔段时间在屏幕上乱飘）
+            # 自主屏幕漫游（全屏多点溜达，像真宠物一样）
             "roam_enabled": True,
             "roaming": False,
-            "roam_mode": "glide",      # glide 曲线滑翔 / zig_cruise S型巡航 / hop_stroll 蹦跳散步
+            "roam_mode": "full_tour",  # full_tour 全屏大巡游 / floor_stroll 贴底散步 / playful_dash 撒欢乱窜
+            "roam_leg_style": "glide",
+            "roam_seg_dist": 300.0,
             "roam_waypoints": [],
+            "roam_pause_until": 0.0,
+            "roam_pause_looked": False,
             "roam_seg_start": (float(win_x), float(win_y)),
             "roam_seg_ctrl": (float(win_x), float(win_y)),
             "roam_seg_end": (float(win_x), float(win_y)),
@@ -619,7 +632,8 @@ def start_pet(
             "roam_seg_dur": 3.0,
             "roam_tilt": 0.0,
             "roam_hop_y": 0.0,
-            "next_roam_ts": time.time() + random.uniform(12.0, 18.0),
+            "facing": 1,               # 1 朝右 / -1 朝左
+            "next_roam_ts": time.time() + random.uniform(6.0, 10.0),
             # 连戳计数 & 主动喝彩冷却
             "poke_times": [],
             "last_speed_cheer_ts": 0.0,
@@ -934,9 +948,10 @@ def start_pet(
             )
             hop_dy = int(round(st["roam_hop_y"]))
             tilt_deg = round(float(st["roam_tilt"]), 1)
+            flip_x = st["facing"] < 0
             has_particles = bool(st["particles"])
             frame_key = (
-                st["x"], st["y"], draw_w, draw_h, dy + lift_y + hop_dy, peek_dx, tilt_deg,
+                st["x"], st["y"], draw_w, draw_h, dy + lift_y + hop_dy, peek_dx, tilt_deg, flip_x,
                 st["style"], st["theme"], st["connected"], vis_bubble,
             )
             if not force and not has_particles and st.get("_last_frame_key") == frame_key:
@@ -951,11 +966,14 @@ def start_pet(
 
             sprite = _get_sprite(st["style"], st["connected"])
             if sprite and sprite.value:
-                if abs(tilt_deg) > 0.15:
+                if abs(tilt_deg) > 0.15 or flip_x:
                     cx = float(draw_x + draw_w * 0.5)
                     cy = float(draw_y + draw_h * 0.55)
                     gdiplus.GdipTranslateWorldTransform(gfx, ctypes.c_float(cx), ctypes.c_float(cy), 0)
-                    gdiplus.GdipRotateWorldTransform(gfx, ctypes.c_float(tilt_deg), 0)
+                    if abs(tilt_deg) > 0.15:
+                        gdiplus.GdipRotateWorldTransform(gfx, ctypes.c_float(tilt_deg), 0)
+                    if flip_x:
+                        gdiplus.GdipScaleWorldTransform(gfx, ctypes.c_float(-1.0), ctypes.c_float(1.0), 0)
                     gdiplus.GdipTranslateWorldTransform(gfx, ctypes.c_float(-cx), ctypes.c_float(-cy), 0)
                     gdiplus.GdipDrawImageRectI(gfx, sprite, draw_x, draw_y, draw_w, draw_h)
                     gdiplus.GdipResetWorldTransform(gfx)
@@ -1163,44 +1181,96 @@ def start_pet(
             else:
                 st["peek_offset"] += diff * 0.24
 
-        def _pick_roam_target(from_x: float, from_y: float, min_dist: float = 220.0) -> tuple[float, float]:
+        def _get_roam_bounds() -> tuple[float, float, float, float]:
             wl2, wt2, wr2, wb2 = _get_work_area()
             sz = st["size"]
             margin_x = (WIN_W - sz) // 2
-            min_x = wl2 - margin_x + 12
-            max_x = wr2 - WIN_W + margin_x - 12
-            min_y = wt2 - max(0, (WIN_H - sz) - 64)
-            max_y = wb2 - WIN_H - 4
+            min_x = float(wl2 - margin_x + 8)
+            max_x = float(wr2 - WIN_W + margin_x - 8)
+            min_y = float(wt2 - max(0, (WIN_H - sz) - 56))
+            max_y = float(wb2 - WIN_H - 4)
             if max_x <= min_x:
                 min_x = max_x = float(wl2)
             if max_y <= min_y:
                 min_y = max_y = float(wt2)
-            best = (float(st["x"]), float(st["y"]))
-            best_d = -1.0
-            for _ in range(14):
-                tx = random.uniform(min_x, max_x)
-                ty = random.uniform(min_y, max_y)
-                d = math.hypot(tx - from_x, ty - from_y)
-                if d >= min_dist:
-                    return tx, ty
-                if d > best_d:
-                    best_d = d
-                    best = (tx, ty)
-            return best
+            return min_x, min_y, max_x, max_y
 
-        def _begin_roam_segment(now: float, dst_x: float, dst_y: float):
+        def _build_roam_plan(mode: str) -> list[tuple[float, float, str]]:
+            """规划跨全屏的多段路径点：返回 [(x, y, leg_style), ...]"""
+            min_x, min_y, max_x, max_y = _get_roam_bounds()
+            span_x = max(1.0, max_x - min_x)
+            span_y = max(1.0, max_y - min_y)
+            cur_x, cur_y = float(st["x"]), float(st["y"])
+            plan = []
+
+            if mode == "floor_stroll":
+                # 沿着屏幕底部任务栏左右跨屏散步 3~4 段，像真宠物在桌面底边溜达
+                steps = random.randint(3, 4)
+                # 优先先走到屏幕另一半的底边
+                go_left = cur_x > (min_x + max_x) * 0.5
+                prev_x = cur_x
+                for i in range(steps):
+                    if go_left:
+                        tx = random.uniform(min_x, min_x + span_x * 0.36)
+                    else:
+                        tx = random.uniform(max_x - span_x * 0.36, max_x)
+                    if abs(tx - prev_x) < span_x * 0.28:
+                        tx = min_x + span_x * 0.12 if go_left else max_x - span_x * 0.12
+                    ty = max_y - random.uniform(0.0, min(24.0, span_y * 0.04))
+                    plan.append((tx, ty, "hop"))
+                    prev_x = tx
+                    go_left = not go_left
+                return plan
+
+            # 全屏 6 大区域（左上/中上/右上/左下/中下/右下），确保每次溜达真正走遍全屏
+            zones = [
+                (0.00, 0.30, 0.00, 0.42),
+                (0.35, 0.65, 0.00, 0.42),
+                (0.70, 1.00, 0.00, 0.42),
+                (0.00, 0.30, 0.58, 1.00),
+                (0.35, 0.65, 0.58, 1.00),
+                (0.70, 1.00, 0.58, 1.00),
+            ]
+            random.shuffle(zones)
+            steps = random.randint(3, 5) if mode == "full_tour" else random.randint(3, 4)
+            px, py = cur_x, cur_y
+            min_leg = max(320.0, math.hypot(span_x, span_y) * 0.32)
+            for z in zones:
+                if len(plan) >= steps:
+                    break
+                tx = min_x + span_x * random.uniform(z[0], z[1])
+                ty = min_y + span_y * random.uniform(z[2], z[3])
+                if math.hypot(tx - px, ty - py) < min_leg and len(zones) > steps:
+                    continue
+                leg_style = "dash" if mode == "playful_dash" else random.choice(("glide", "hop"))
+                plan.append((tx, ty, leg_style))
+                px, py = tx, ty
+
+            if not plan:
+                tx = min_x + span_x * (0.15 if cur_x > (min_x + max_x) * 0.5 else 0.85)
+                ty = min_y + span_y * random.uniform(0.15, 0.85)
+                plan.append((tx, ty, "glide"))
+            return plan
+
+        def _begin_roam_segment(now: float, dst_x: float, dst_y: float, leg_style: str = "glide"):
             sx, sy = float(st["x"]), float(st["y"])
             dx, dy = dst_x - sx, dst_y - sy
             dist = max(1.0, math.hypot(dx, dy))
-            # 计算垂直于连线的二次贝塞尔控制点，让飞行轨迹自然带弧度
+            if abs(dx) > 12.0:
+                st["facing"] = 1 if dx > 0 else -1
+            # 贴底散步弧度较小，空中巡游/撒欢划大弧线
             nx, ny = -dy / dist, dx / dist
-            arc = dist * random.uniform(0.18, 0.34) * random.choice((-1.0, 1.0))
-            wl2, wt2, wr2, wb2 = _get_work_area()
-            cx = max(wl2 - 80.0, min(wr2 - WIN_W + 80.0, (sx + dst_x) * 0.5 + nx * arc))
-            cy = max(wt2 - 50.0, min(wb2 - WIN_H + 30.0, (sy + dst_y) * 0.5 + ny * arc))
-            mode = st["roam_mode"]
-            speed = 195.0 if mode == "zig_cruise" else (145.0 if mode == "hop_stroll" else 165.0)
-            dur = max(2.0, min(5.2, dist / speed))
+            if leg_style == "hop" and abs(dy) < 60.0:
+                arc = -min(36.0, dist * 0.06)
+            else:
+                arc = dist * random.uniform(0.16, 0.32) * random.choice((-1.0, 1.0))
+            min_x, min_y, max_x, max_y = _get_roam_bounds()
+            cx = max(min_x, min(max_x, (sx + dst_x) * 0.5 + nx * arc))
+            cy = max(min_y, min(max_y, (sy + dst_y) * 0.5 + ny * arc))
+            speed = 290.0 if leg_style == "dash" else (185.0 if leg_style == "hop" else 225.0)
+            dur = max(1.6, min(5.6, dist / speed))
+            st["roam_leg_style"] = leg_style
+            st["roam_seg_dist"] = dist
             st["roam_seg_start"] = (sx, sy)
             st["roam_seg_ctrl"] = (cx, cy)
             st["roam_seg_end"] = (dst_x, dst_y)
@@ -1211,20 +1281,18 @@ def start_pet(
             now = time.time()
             st["dock_side"] = ""
             st["peek_offset"] = 0.0
-            mode = random.choices(("glide", "zig_cruise", "hop_stroll"), weights=(45, 30, 25), k=1)[0]
+            mode = random.choices(("full_tour", "floor_stroll", "playful_dash"), weights=(48, 30, 22), k=1)[0]
             st["roam_mode"] = mode
-            p1 = _pick_roam_target(float(st["x"]), float(st["y"]), min_dist=260.0)
-            waypoints = [p1]
-            if mode == "zig_cruise":
-                p2 = _pick_roam_target(p1[0], p1[1], min_dist=240.0)
-                waypoints.append(p2)
+            waypoints = _build_roam_plan(mode)
             first = waypoints.pop(0)
             st["roam_waypoints"] = waypoints
             st["roaming"] = True
-            _begin_roam_segment(now, first[0], first[1])
-            _trigger_bounce(0.11)
+            st["roam_pause_until"] = 0.0
+            st["roam_pause_looked"] = False
+            _begin_roam_segment(now, first[0], first[1], first[2])
+            _trigger_bounce(0.12)
             _spawn_particles("star", 3)
-            if manual or random.random() < 0.78:
+            if manual or random.random() < 0.80:
                 sq = STYLE_QUOTES.get(st["style"]) or {}
                 pool = sq.get("roam_start") or ROAM_START_QUOTES
                 st["bubble_text"] = random.choice(pool)
@@ -1234,13 +1302,15 @@ def start_pet(
             now = time.time()
             st["roaming"] = False
             st["roam_waypoints"] = []
+            st["roam_pause_until"] = 0.0
+            st["roam_pause_looked"] = False
             st["roam_tilt"] = 0.0
             st["roam_hop_y"] = 0.0
-            st["next_roam_ts"] = now + random.uniform(26.0, 48.0)
+            st["next_roam_ts"] = now + random.uniform(10.0, 22.0)
             if land_bounce:
-                _trigger_bounce(0.13)
+                _trigger_bounce(0.14)
                 _spawn_particles("star", 3)
-                if announce and random.random() < 0.68:
+                if announce and random.random() < 0.72:
                     sq = STYLE_QUOTES.get(st["style"]) or {}
                     pool = sq.get("roam_end") or ROAM_END_QUOTES
                     st["bubble_text"] = random.choice(pool)
@@ -1261,13 +1331,39 @@ def start_pet(
                         st["roam_hop_y"] *= 0.65
                     else:
                         st["roam_hop_y"] = 0.0
+                    # 歇息时偶尔自己转个身张望一下，更有活物感
+                    if st["roam_enabled"] and not st["hovered"] and st["tick"] % 95 == 0 and random.random() < 0.45:
+                        st["facing"] = -st["facing"]
                 return
 
             # 鼠标悬停到桌宠身上时，温柔悬停暂停，方便用户点击或拖拽
             if st["hovered"]:
                 st["roam_seg_t0"] += 0.06
+                if st["roam_pause_until"] > now:
+                    st["roam_pause_until"] += 0.06
                 st["roam_tilt"] *= 0.8
                 st["roam_hop_y"] *= 0.75
+                return
+
+            # 途经点短暂停留：东张西望、转身、小跳一下再继续出发
+            if st["roam_pause_until"] > 0.0:
+                st["roam_tilt"] *= 0.72
+                st["roam_hop_y"] *= 0.68
+                rem = st["roam_pause_until"] - now
+                if not st["roam_pause_looked"] and rem < 0.85:
+                    st["roam_pause_looked"] = True
+                    st["facing"] = -st["facing"]
+                    if random.random() < 0.55:
+                        _trigger_bounce(0.09)
+                if now >= st["roam_pause_until"]:
+                    st["roam_pause_until"] = 0.0
+                    st["roam_pause_looked"] = False
+                    if st["roam_waypoints"]:
+                        nxt = st["roam_waypoints"].pop(0)
+                        _begin_roam_segment(now, nxt[0], nxt[1], nxt[2])
+                    else:
+                        _stop_roam(land_bounce=True, announce=True)
+                        _snap_to_dock_edge()
                 return
 
             dur = max(0.4, float(st["roam_seg_dur"]))
@@ -1280,27 +1376,41 @@ def start_pet(
             x1, y1 = st["roam_seg_end"]
             nx = om * om * x0 + 2.0 * om * u * cx + u * u * x1
             ny = om * om * y0 + 2.0 * om * u * cy + u * u * y1
-            # 二次贝塞尔切线水平速度，用来驱动身体倾斜角度
+            # 二次贝塞尔切线水平速度，驱动朝向与身体倾斜角度
             vx = (2.0 * om * (cx - x0) + 2.0 * u * (x1 - cx)) / dur
-            target_tilt = max(-11.0, min(11.0, vx * 0.022))
+            if abs(vx) > 28.0:
+                st["facing"] = 1 if vx > 0 else -1
+            max_tilt = 13.5 if st["roam_leg_style"] == "dash" else 10.0
+            target_tilt = max(-max_tilt, min(max_tilt, vx * 0.025))
             st["roam_tilt"] += (target_tilt - st["roam_tilt"]) * 0.28
-            if st["roam_mode"] == "hop_stroll":
-                st["roam_hop_y"] = -abs(math.sin(t * math.pi * 4.0)) * 22.0
+
+            leg_style = st["roam_leg_style"]
+            if leg_style == "hop":
+                hops = max(2, min(9, int(round(st["roam_seg_dist"] / 115.0))))
+                st["roam_hop_y"] = -abs(math.sin(t * math.pi * hops)) * 26.0
+            elif leg_style == "dash":
+                st["roam_hop_y"] = -abs(math.sin(t * math.pi * 3.0)) * 12.0
             else:
-                st["roam_hop_y"] = -math.sin(t * math.pi * 2.0) * 6.0
+                st["roam_hop_y"] = -math.sin(t * math.pi * 2.0) * 7.5
 
             st["x"] = int(round(nx))
             st["y"] = int(round(ny))
 
-            if st["tick"] % 6 == 0:
-                _spawn_particles("star" if random.random() < 0.78 else "heart", 1)
+            spark_gap = 4 if leg_style == "dash" else 6
+            if st["tick"] % spark_gap == 0:
+                _spawn_particles("star" if random.random() < 0.75 else "heart", 1)
 
             if t >= 1.0:
                 st["x"] = int(round(x1))
                 st["y"] = int(round(y1))
                 if st["roam_waypoints"]:
-                    nxt = st["roam_waypoints"].pop(0)
-                    _begin_roam_segment(now, nxt[0], nxt[1])
+                    # 在当前途经点停下来张望 1.1~2.3 秒，像真宠物一样到处瞅瞅再走
+                    st["roam_pause_until"] = now + random.uniform(1.1, 2.3)
+                    st["roam_pause_looked"] = False
+                    _trigger_bounce(0.11)
+                    if random.random() < 0.55:
+                        st["bubble_text"] = random.choice(ROAM_PAUSE_QUOTES)
+                        st["bubble_until"] = now + 2.2
                 else:
                     _stop_roam(land_bounce=True, announce=True)
                     _snap_to_dock_edge()

@@ -633,6 +633,7 @@ def start_pet(
             "roam_tilt": 0.0,
             "roam_hop_y": 0.0,
             "facing": 1,               # 1 朝右 / -1 朝左
+            "roam_ignore_hover_until": 0.0,
             "next_roam_ts": time.time() + random.uniform(6.0, 10.0),
             # 连戳计数 & 主动喝彩冷却
             "poke_times": [],
@@ -720,10 +721,25 @@ def start_pet(
                         "seed": random.uniform(0.0, math.tau),
                     })
 
+        # 后台守护线程异步拉取后端状态，避免在 Win32 UI 线程同步请求导致右键菜单或动画卡顿
+        _bg_info_box = {"info": None}
+        _bg_stop_ev = threading.Event()
+
+        def _bg_state_poller():
+            while not _bg_stop_ev.is_set():
+                try:
+                    info = get_state_cb() or {}
+                    if isinstance(info, dict):
+                        _bg_info_box["info"] = info
+                except Exception:
+                    pass
+                _bg_stop_ev.wait(0.85)
+
+        threading.Thread(target=_bg_state_poller, daemon=True).start()
+
         def _refresh_backend_state(announce_change: bool = True):
-            try:
-                info = get_state_cb() or {}
-            except Exception:
+            info = _bg_info_box["info"]
+            if not info:
                 return
             conn = bool(info.get("connected"))
             st["connected"] = conn
@@ -1102,8 +1118,11 @@ def start_pet(
                     threading.Thread(target=on_open_cb, daemon=True).start()
                 elif cmd == ID_PAT:
                     _do_headpat()
+                    _render(hwnd, force=True)
                 elif cmd == ID_ROAM_NOW:
                     _start_roam(manual=True)
+                    _step_roam(time.time())
+                    _render(hwnd, force=True)
                 elif cmd == ID_TOGGLE_CONN:
                     st["bubble_text"] = "正在断开..." if conn else "正在启航..."
                     st["bubble_until"] = time.time() + 2.5
@@ -1281,6 +1300,10 @@ def start_pet(
             now = time.time()
             st["dock_side"] = ""
             st["peek_offset"] = 0.0
+            if manual:
+                # 刚点完右键菜单时鼠标还在桌宠身上，给 2.8s 忽略悬停宽限期让它立刻起飞离开
+                st["roam_ignore_hover_until"] = now + 2.8
+                st["hovered"] = False
             mode = random.choices(("full_tour", "floor_stroll", "playful_dash"), weights=(48, 30, 22), k=1)[0]
             st["roam_mode"] = mode
             waypoints = _build_roam_plan(mode)
@@ -1336,8 +1359,8 @@ def start_pet(
                         st["facing"] = -st["facing"]
                 return
 
-            # 鼠标悬停到桌宠身上时，温柔悬停暂停，方便用户点击或拖拽
-            if st["hovered"]:
+            # 鼠标悬停到桌宠身上时温柔悬停暂停；但手动点击「出去溜达一圈」后的起飞宽限期内不拦截
+            if st["hovered"] and now >= st["roam_ignore_hover_until"]:
                 st["roam_seg_t0"] += 0.06
                 if st["roam_pause_until"] > now:
                     st["roam_pause_until"] += 0.06
@@ -1590,6 +1613,7 @@ def start_pet(
                 return 0
 
             if msg == WM_DESTROY:
+                _bg_stop_ev.set()
                 user32.PostQuitMessage(0)
                 return 0
 

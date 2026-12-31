@@ -364,6 +364,9 @@ def start_update_download(kind: str = "installer") -> dict:
                     except Exception:
                         pass
 
+            # 留出短暂缓冲，让 Windows Defender/NTFS 释放刚落盘 exe 的扫描句柄后再通知前端就绪
+            time.sleep(0.45)
+
             with _update_dl_lock:
                 _update_task.update(
                     {
@@ -443,7 +446,13 @@ def install_downloaded_update(silent: bool = True) -> dict:
 
     params = "/SILENT /CLOSEAPPLICATIONS" if silent else "/CLOSEAPPLICATIONS"
     try:
-        shell32 = ctypes.windll.shell32
+        try:
+            # 允许后台线程拉起的 UAC 提权窗口与安装向导置顶显示，避免在任务栏静默闪烁
+            ctypes.windll.user32.AllowSetForegroundWindow(ctypes.c_uint(0xFFFFFFFF))
+        except Exception:
+            pass
+
+        shell32 = ctypes.WinDLL("shell32", use_last_error=True)
         shell32.ShellExecuteW.argtypes = [
             ctypes.c_void_p,
             ctypes.c_wchar_p,
@@ -453,16 +462,35 @@ def install_downloaded_update(silent: bool = True) -> dict:
             ctypes.c_int,
         ]
         shell32.ShellExecuteW.restype = ctypes.c_void_p
-        ret = shell32.ShellExecuteW(None, "open", str(fpath.resolve()), params, str(fpath.parent.resolve()), 1)
-        ret_code = int(ret or 0)
+
+        exe_path = str(fpath.resolve())
+        work_dir = str(fpath.parent.resolve())
+        ret_code = 0
+        last_err = 0
+        # 刚下载完的 exe 可能正被 Windows Defender 扫描占用，遇非用户取消的瞬时错误自动退避重试
+        for attempt in range(4):
+            ctypes.set_last_error(0)
+            ret = shell32.ShellExecuteW(None, "runas", exe_path, params, work_dir, 1)
+            ret_code = int(ret or 0)
+            last_err = ctypes.get_last_error()
+            if ret_code > 32:
+                break
+            if last_err == 1223:  # ERROR_CANCELLED: 用户在 UAC 弹窗点了「否」
+                break
+            if attempt < 3:
+                time.sleep(0.75)
+
         if ret_code <= 32:
-            return {"ok": False, "cancelled_uac": True, "error": "未授予管理员安装权限，轻舟继续运行（可随时再次点击安装）"}
+            if last_err == 1223:
+                return {"ok": False, "cancelled_uac": True, "error": "未授予管理员安装权限，轻舟继续运行（可随时再次点击安装）"}
+            return {"ok": False, "error": f"拉起安装程序失败（错误码 {ret_code}/{last_err}），可点击「打开所在目录」手动运行"}
+
         with _update_dl_lock:
             _update_task["state"] = "installing"
         from .desktop_shell import shutdown_all
 
-        # 用户已确认 UAC 且新安装器已启动：0.35s 后优雅关闭代理、内核与单实例锁以释放文件句柄
-        threading.Timer(0.35, shutdown_all).start()
+        # 预留 1.2s 确保 HTTP 响应送达前端且提权后的安装程序完全接管，再优雅退出当前进程
+        threading.Timer(1.2, shutdown_all).start()
         return {"ok": True, "installing": True}
     except Exception as e:
         return {"ok": False, "error": f"拉起安装程序失败：{e}"}

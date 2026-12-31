@@ -1573,16 +1573,27 @@ async function openExternalSafe(href) {
   window.open(safeHref, "_blank", "noopener,noreferrer");
 }
 
+let _updateInstalling = false;
+
 async function triggerInstallUpdate(silent = true) {
+  if (_updateInstalling) return;
+  _updateInstalling = true;
   showToast("请在弹出的系统窗口点击「是」授权安装升级...");
-  const r = await api("/api/update/install", { method: "POST", body: JSON.stringify({ silent }) });
-  if (!r || !r.ok) {
-    showToast((r && r.error) || "启动安装器失败", !r || !r.cancelled_uac);
-    return;
+  try {
+    const r = await api("/api/update/install", { method: "POST", body: JSON.stringify({ silent }) });
+    if (!r || !r.ok) {
+      _updateInstalling = false;
+      showToast((r && r.error) || "启动安装器失败", !r || !r.cancelled_uac);
+      return;
+    }
+    showToast("安装程序已启动，轻舟即将自动重启完成升级...");
+    const progTitle = document.getElementById("updateProgTitle");
+    if (progTitle) progTitle.textContent = "🚀 安装程序已拉起，正在覆盖升级并自动重启...";
+    setTimeout(() => { _updateInstalling = false; }, 6000);
+  } catch {
+    _updateInstalling = false;
+    showToast("启动安装器失败，请重试", true);
   }
-  showToast("安装程序已启动，轻舟即将自动重启完成升级...");
-  const progTitle = document.getElementById("updateProgTitle");
-  if (progTitle) progTitle.textContent = "🚀 安装程序已拉起，正在覆盖升级并自动重启...";
 }
 
 async function startUpdateDownload(kind = "installer", autoInstall = false) {
@@ -1650,6 +1661,19 @@ function renderUpdateTaskUI(task) {
   }
 
   stopUpdatePolling();
+
+  if (st === "installing") {
+    progWrap.style.display = "block";
+    progTitle.style.color = "var(--ok)";
+    progTitle.textContent = "🚀 安装程序已拉起，正在覆盖升级并自动重启...";
+    progMeta.textContent = `${task.filename || ""} (${fmtBytes(task.total_bytes || 0)})`;
+    progBar.style.background = "var(--ok)";
+    progBar.style.width = "100%";
+    shaTxt.textContent = `SHA256: ${task.actual_sha256 || task.expected_sha256 || ""}`;
+    mkBtn("⚡ 重新拉起安装程序", "primary", () => { _updateInstalling = false; triggerInstallUpdate(true); });
+    mkBtn("📂 打开所在目录", "", () => api("/api/update/reveal", { method: "POST" }));
+    return;
+  }
 
   if (st === "ready" && task.sha256_verified) {
     progWrap.style.display = "block";

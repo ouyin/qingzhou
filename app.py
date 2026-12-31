@@ -1781,13 +1781,32 @@ def _focus_existing_window() -> bool:
             user32.ShowWindow(hwnd, 9)  # SW_RESTORE
         else:
             user32.ShowWindow(hwnd, 5)  # SW_SHOW
-        # 绕过 Windows 前台窗口限制，确保窗口真正置顶
+        # 使用线程输入附加机制安全置顶，避免模拟全局 Alt 键导致桌面/菜单栏闪烁
         try:
-            user32.keybd_event(0x12, 0, 0, 0)
-            user32.keybd_event(0x12, 0, 2, 0)
+            user32.GetForegroundWindow.restype = wintypes.HWND
+            user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+            user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+            user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+            user32.AttachThreadInput.restype = wintypes.BOOL
+            user32.BringWindowToTop.argtypes = [wintypes.HWND]
+            user32.BringWindowToTop.restype = wintypes.BOOL
+            fg = user32.GetForegroundWindow()
+            cur_tid = ctypes.windll.kernel32.GetCurrentThreadId()
+            fg_tid = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+            attached = False
+            if fg_tid and fg_tid != cur_tid:
+                attached = bool(user32.AttachThreadInput(fg_tid, cur_tid, True))
+            try:
+                user32.BringWindowToTop(hwnd)
+                user32.SetForegroundWindow(hwnd)
+            finally:
+                if attached:
+                    user32.AttachThreadInput(fg_tid, cur_tid, False)
         except Exception:
-            pass
-        user32.SetForegroundWindow(hwnd)
+            try:
+                user32.SetForegroundWindow(hwnd)
+            except Exception:
+                pass
         return True
     except Exception:
         return False
@@ -2971,7 +2990,11 @@ def main():
     _start_tray_icon(url)
     _pet_url_ref[0] = url
     if bool(load_prefs().get("pet_enabled", True)):
-        _start_desktop_pet(url)
+        # 延迟 1.2s 启动桌宠分层窗口，避开与主窗口 WebView2 首帧 GPU 渲染同时初始化导致的黑闪
+        def _delayed_start_pet():
+            if not _allow_window_close and bool(load_prefs().get("pet_enabled", True)):
+                _start_desktop_pet(url)
+        threading.Timer(1.2, _delayed_start_pet).start()
     threading.Thread(target=_traffic_collector_loop, daemon=True).start()
     threading.Timer(0.6, _auto_connect_on_boot).start()
 

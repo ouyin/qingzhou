@@ -31,7 +31,7 @@ except Exception:
 # 轻舟 — 独立极简智能代理客户端后端（零第三方依赖）
 # ==============================================================================
 APP_NAME = "轻舟"
-APP_VERSION = "1.4.15"
+APP_VERSION = "1.4.16"
 VALID_UI_STYLES = ("anime", "xianxia", "apocalypse", "cyberpunk", "minimal")
 REGION_KEYWORDS = {
     "香港": ("香港", "HK", "Hong Kong", "HongKong"),
@@ -242,6 +242,8 @@ live_state = {
     "conns": [],
     "scene": "daily",
     "current_node": "",
+    "mode": "rule",
+    "tun_enabled": False,
 }
 _last_save_ts = 0.0
 
@@ -372,6 +374,73 @@ def ensure_xidu_icon() -> Path:
     ICON_FILE.parent.mkdir(parents=True, exist_ok=True)
     ICON_FILE.write_bytes(ico)
     return ICON_FILE
+
+
+def ensure_tray_status_icon(state_key: str) -> Path:
+    """生成带右下角状态指示灯的 64x64 系统托盘图标（off=待机灰青 / proxy=系统代理翠绿 / tun=TUN电光蓝紫）。"""
+    sk = state_key if state_key in ("off", "proxy", "tun") else "off"
+    out_path = CONFIG_DIR / f"tray_{sk}_v1.ico"
+    if out_path.exists() and out_path.stat().st_size > 400:
+        return out_path
+    size = 64
+    raw = bytearray()
+    half = size / 2.0
+    r = size * 0.24
+    if sk == "tun":
+        c1, c2 = (14, 165, 233), (99, 102, 241)
+        dot_rgb = (56, 189, 248)
+    elif sk == "proxy":
+        c1, c2 = (45, 212, 191), (13, 148, 136)
+        dot_rgb = (16, 235, 145)
+    else:
+        c1, c2 = (112, 138, 146), (71, 92, 102)
+        dot_rgb = (148, 163, 184)
+    dot_cx, dot_cy = size * 0.78, size * 0.78
+    dot_r_in, dot_r_ring = size * 0.145, size * 0.205
+    for y in range(size):
+        raw.append(0)
+        for x in range(size):
+            px, py = x + 0.5, y + 0.5
+            dd = math.hypot(px - dot_cx, py - dot_cy)
+            if dd <= dot_r_ring + 0.7:
+                ring_a = 255 if dd < dot_r_ring - 0.5 else int(max(0.0, min(1.0, (dot_r_ring + 0.7 - dd) / 1.2)) * 255)
+                if dd <= dot_r_in:
+                    raw.extend((dot_rgb[0], dot_rgb[1], dot_rgb[2], 255))
+                elif dd <= dot_r_in + 1.0:
+                    k = dd - dot_r_in
+                    rr = int(dot_rgb[0] * (1 - k) + 255 * k)
+                    gg = int(dot_rgb[1] * (1 - k) + 255 * k)
+                    bb = int(dot_rgb[2] * (1 - k) + 255 * k)
+                    raw.extend((rr, gg, bb, 255))
+                else:
+                    raw.extend((255, 255, 255, ring_a))
+                continue
+            dx = max(abs(px - half) - (half - r - 1), 0.0)
+            dy = max(abs(py - half) - (half - r - 1), 0.0)
+            dist = math.hypot(dx, dy) - r
+            if dist > 0.8:
+                raw.extend((0, 0, 0, 0))
+                continue
+            alpha = 255 if dist < -0.5 else int(max(0.0, min(1.0, (0.8 - dist) / 1.3)) * 255)
+            t = (x + y) / (2.0 * size)
+            bg_r = int(c1[0] * (1 - t) + c2[0] * t)
+            bg_g = int(c1[1] * (1 - t) + c2[1] * t)
+            bg_b = int(c1[2] * (1 - t) + c2[2] * t)
+            nx, ny = x / size, y / size
+            ink = 0.0
+            if 0.16 <= nx <= 0.84:
+                w1 = 0.39 + 0.11 * math.sin((nx - 0.16) / 0.68 * 2.0 * math.pi)
+                w2 = 0.63 + 0.11 * math.sin((nx - 0.16) / 0.68 * 2.0 * math.pi)
+                d = min(abs(ny - w1), abs(ny - w2))
+                if d < 0.062:
+                    ink = 1.0 if d < 0.045 else max(0.0, (0.062 - d) / 0.017)
+            raw.extend((int(bg_r * (1 - ink) + 12 * ink), int(bg_g * (1 - ink) + 38 * ink), int(bg_b * (1 - ink) + 45 * ink), alpha))
+    ihdr = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr) + _png_chunk(b"IDAT", zlib.compress(bytes(raw), 9)) + _png_chunk(b"IEND", b"")
+    ico = struct.pack("<HHH", 0, 1, 1) + struct.pack("<BBBBHHII", size, size, 0, 0, 1, 32, len(png), 22) + png
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(ico)
+    return out_path
 
 
 def _pythonw_exe() -> str:
@@ -562,6 +631,8 @@ def set_tun(enable: bool) -> dict:
         if enable and not active:
             return {"ok": False, "need_admin": True, "error": "虚拟网卡启动失败，需要管理员权限"}
 
+        with stats_lock:
+            live_state["tun_enabled"] = bool(active)
         prefs = load_prefs()
         prefs["tun_enabled"] = bool(active)
         save_prefs(prefs)
@@ -615,6 +686,9 @@ def get_settings_info() -> dict:
         "pet_enabled": bool(prefs.get("pet_enabled", True)),
         "pet_size": int(prefs.get("pet_size", 184)),
         "ui_style": prefs.get("ui_style", "anime"),
+        "ui_theme": prefs.get("ui_theme", "light"),
+        "fav_nodes": list(prefs.get("fav_nodes") or []),
+        "node_sort": str(prefs.get("node_sort", "default") or "default"),
         "lock_ip": bool(prefs.get("lock_ip", True)),
         "preferred_region": str(prefs.get("preferred_region", "香港") or "香港"),
         "pinned_node": prefs.get("pinned_node", ""),
@@ -624,6 +698,131 @@ def get_settings_info() -> dict:
         "proxy_port": get_proxy_port(),
         "icon_exists": ICON_FILE.exists(),
         "shortcut_exists": _desktop_shortcut_path().exists(),
+    }
+
+
+def set_fav_nodes(fav_nodes=None, node_sort=None) -> dict:
+    prefs = load_prefs()
+    if isinstance(fav_nodes, list):
+        cleaned = []
+        seen = set()
+        for item in fav_nodes:
+            s = str(item or "").strip()
+            if s and len(s) <= 128 and s not in seen:
+                seen.add(s)
+                cleaned.append(s)
+                if len(cleaned) >= 150:
+                    break
+        prefs["fav_nodes"] = cleaned
+    if node_sort in ("default", "delay"):
+        prefs["node_sort"] = node_sort
+    save_prefs(prefs)
+    return {
+        "ok": True,
+        "fav_nodes": list(prefs.get("fav_nodes") or []),
+        "node_sort": prefs.get("node_sort", "default"),
+    }
+
+
+_ISO_LOC_NAMES = {
+    "HK": "香港", "JP": "日本", "SG": "新加坡", "TW": "台湾", "US": "美国",
+    "KR": "韩国", "GB": "英国", "UK": "英国", "DE": "德国", "FR": "法国",
+    "NL": "荷兰", "CA": "加拿大", "AU": "澳大利亚", "IN": "印度", "MY": "马来西亚",
+    "TH": "泰国", "VN": "越南", "PH": "菲律宾", "RU": "俄罗斯", "CN": "中国大陆",
+}
+
+
+def probe_connectivity() -> dict:
+    """并发探测当前出口 IP/归属地与 Google、GitHub、ChatGPT、YouTube 四类站点真实握手延迟。"""
+    from concurrent.futures import ThreadPoolExecutor
+
+    core_on = bool(is_core_running() or is_api_online())
+    p_port = get_proxy_port()
+    p_addr = get_proxy_addr()
+    if core_on:
+        handler = urllib.request.ProxyHandler({"http": p_addr, "https": p_addr})
+    else:
+        handler = urllib.request.ProxyHandler({})
+    opener = urllib.request.build_opener(handler)
+    ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
+    def _fetch_ip() -> dict:
+        # 1) ipinfo.io/json（含国家、城市与 ASN/运营商）
+        try:
+            req = urllib.request.Request("https://ipinfo.io/json", headers={"User-Agent": ua})
+            with opener.open(req, timeout=3.2) as r:
+                d = json.loads(r.read(8192).decode("utf-8", errors="replace"))
+                if d.get("ip"):
+                    code = str(d.get("country") or "").upper()
+                    country = _ISO_LOC_NAMES.get(code) or code
+                    city = str(d.get("city") or d.get("region") or "").strip()
+                    loc = f"{country} · {city}" if (country and city and city != country) else (country or city)
+                    isp = str(d.get("org") or "").strip()
+                    return {"ip": str(d["ip"]), "location": loc or "未知地区", "isp": isp}
+        except Exception:
+            pass
+        # 2) Cloudflare trace 兜底
+        try:
+            req = urllib.request.Request("https://cloudflare.com/cdn-cgi/trace", headers={"User-Agent": ua})
+            with opener.open(req, timeout=3.0) as r:
+                txt = r.read(4096).decode("utf-8", errors="replace")
+                kv = {}
+                for line in txt.splitlines():
+                    if "=" in line:
+                        k, v = line.split("=", 1)
+                        kv[k.strip()] = v.strip()
+                if kv.get("ip"):
+                    code = kv.get("loc", "").upper()
+                    colo = kv.get("colo", "").upper()
+                    country = _ISO_LOC_NAMES.get(code, code or "未知地区")
+                    loc = f"{country} ({colo})" if colo else country
+                    return {"ip": kv["ip"], "location": loc, "isp": ""}
+        except Exception:
+            pass
+        return {"ip": "", "location": "获取超时", "isp": ""}
+
+    targets = [
+        ("google", "Google", DELAY_TEST_URL),
+        ("github", "GitHub", "https://api.github.com/rate_limit"),
+        ("chatgpt", "ChatGPT", "https://chatgpt.com/cdn-cgi/trace"),
+        ("youtube", "YouTube", "https://www.youtube.com/generate_204"),
+    ]
+
+    def _probe_one(item) -> dict:
+        key, name, url = item
+        t0 = time.perf_counter()
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": ua})
+            with opener.open(req, timeout=3.6) as resp:
+                resp.read(128)
+                ms = max(1, int(round((time.perf_counter() - t0) * 1000)))
+                return {"key": key, "name": name, "ok": True, "ms": ms}
+        except urllib.error.HTTPError as he:
+            if he.code < 500:
+                ms = max(1, int(round((time.perf_counter() - t0) * 1000)))
+                return {"key": key, "name": name, "ok": True, "ms": ms}
+            return {"key": key, "name": name, "ok": False, "ms": -1}
+        except Exception:
+            return {"key": key, "name": name, "ok": False, "ms": -1}
+
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        fut_ip = ex.submit(_fetch_ip)
+        fut_sites = [ex.submit(_probe_one, t) for t in targets]
+        ip_res = fut_ip.result()
+        sites_res = [f.result() for f in fut_sites]
+
+    with stats_lock:
+        cur_node = live_state.get("current_node", "")
+    return {
+        "ok": True,
+        "via_proxy": core_on,
+        "proxy_port": p_port,
+        "node": cur_node,
+        "ip": ip_res.get("ip", ""),
+        "location": ip_res.get("location", ""),
+        "isp": ip_res.get("isp", ""),
+        "sites": sites_res,
+        "checked_at": datetime.now().strftime("%H:%M:%S"),
     }
 
 
@@ -1893,7 +2092,106 @@ def _focus_existing_window() -> bool:
 
 
 _webview_window = None
+_webview_maximized = False
 _allow_window_close = False
+
+
+def _find_webview_hwnd() -> int:
+    if not _is_windows():
+        return 0
+    try:
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        user32.EnumWindows.argtypes = [EnumWindowsProc, wintypes.LPARAM]
+        user32.IsWindowVisible.argtypes = [wintypes.HWND]
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        cur_pid = os.getpid()
+        found = []
+
+        def _cb(hwnd, _lp):
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            pid = wintypes.DWORD(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value != cur_pid:
+                return True
+            cbuf = ctypes.create_unicode_buffer(64)
+            user32.GetClassNameW(hwnd, cbuf, 64)
+            cname = cbuf.value
+            if cname.startswith("QingzhouPet_") or cname.startswith("QingzhouTray_"):
+                return True
+            found.append(int(hwnd))
+            return False
+
+        user32.EnumWindows(EnumWindowsProc(_cb), 0)
+        return found[0] if found else 0
+    except Exception:
+        return 0
+
+
+def _apply_win11_rounded_corners() -> None:
+    if not _is_windows():
+        return
+    try:
+        hwnd = _find_webview_hwnd()
+        if not hwnd:
+            return
+        pref = ctypes.c_int(2)  # DWMWCP_ROUND = 2, DWMWA_WINDOW_CORNER_PREFERENCE = 33
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            ctypes.c_void_p(hwnd), 33, ctypes.byref(pref), ctypes.sizeof(pref)
+        )
+    except Exception:
+        pass
+
+
+def _control_webview_window(action: str) -> dict:
+    global _webview_maximized
+    win = _webview_window
+    if win is None:
+        return {"ok": False, "error": "当前非原生窗口模式"}
+    act = (action or "").strip().lower()
+    if act == "minimize":
+        try:
+            win.minimize()
+        except Exception:
+            hwnd = _find_webview_hwnd()
+            if hwnd:
+                ctypes.windll.user32.ShowWindow(ctypes.c_void_p(hwnd), 6)
+        return {"ok": True, "maximized": _webview_maximized}
+    if act == "toggle_max":
+        hwnd = _find_webview_hwnd()
+        is_max = _webview_maximized
+        if hwnd:
+            try:
+                ctypes.windll.user32.IsZoomed.argtypes = [ctypes.c_void_p]
+                is_max = bool(ctypes.windll.user32.IsZoomed(ctypes.c_void_p(hwnd)))
+            except Exception:
+                pass
+        if is_max:
+            try:
+                win.restore()
+            except Exception:
+                if hwnd:
+                    ctypes.windll.user32.ShowWindow(ctypes.c_void_p(hwnd), 9)
+            _webview_maximized = False
+        else:
+            try:
+                win.maximize()
+            except Exception:
+                if hwnd:
+                    ctypes.windll.user32.ShowWindow(ctypes.c_void_p(hwnd), 3)
+            _webview_maximized = True
+        return {"ok": True, "maximized": _webview_maximized}
+    if act == "close":
+        try:
+            win.hide()
+        except Exception:
+            pass
+        return {"ok": True, "hidden": True}
+    return {"ok": False, "error": "不支持的窗口动作"}
 
 
 def _show_webview_window() -> bool:
@@ -1904,10 +2202,11 @@ def _show_webview_window() -> bool:
         win.show()
     except Exception:
         pass
-    try:
-        win.restore()
-    except Exception:
-        pass
+    if not _webview_maximized:
+        try:
+            win.restore()
+        except Exception:
+            pass
     _focus_existing_window()
     return True
 
@@ -2034,15 +2333,20 @@ def _start_tray_icon(url: str):
             WM_CLOSE = 0x0010
             WM_QUERYENDSESSION = 0x0011
             WM_ENDSESSION = 0x0016
+            WM_TIMER = 0x0113
             WM_TRAY = 0x0400 + 20
             WM_LBUTTONDBLCLK = 0x0203
             WM_RBUTTONUP = 0x0205
             NIM_ADD = 0x00000000
+            NIM_MODIFY = 0x00000001
             NIM_DELETE = 0x00000002
             NIF_MESSAGE = 0x00000001
             NIF_ICON = 0x00000002
             NIF_TIP = 0x00000004
             MF_STRING = 0x0000
+            MF_GRAYED = 0x0001
+            MF_CHECKED = 0x0008
+            MF_POPUP = 0x0010
             MF_SEPARATOR = 0x0800
             TPM_RETURNCMD = 0x0100
             TPM_RIGHTBUTTON = 0x0002
@@ -2052,6 +2356,14 @@ def _start_tray_icon(url: str):
             ID_TOGGLE_SYSPROXY = 1003
             ID_QUIT = 1004
             ID_TOGGLE_PET = 1005
+            ID_COPY_PS_PROXY = 1006
+            ID_MODE_RULE = 1011
+            ID_MODE_GLOBAL = 1012
+            ID_MODE_DIRECT = 1013
+            ID_SCENE_DAILY = 1021
+            ID_SCENE_WORK = 1022
+            ID_SCENE_SAVER = 1023
+            ID_NODE_BASE = 1100
 
             user32.DefWindowProcW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
             user32.DefWindowProcW.restype = LRESULT
@@ -2072,25 +2384,180 @@ def _start_tray_icon(url: str):
             user32.SetForegroundWindow.argtypes = [ctypes.c_void_p]
             user32.DestroyWindow.argtypes = [ctypes.c_void_p]
             user32.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+            user32.SetTimer.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint, ctypes.c_void_p]
+            user32.KillTimer.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
             kernel32.GetModuleHandleW.argtypes = [ctypes.c_wchar_p]
             kernel32.GetModuleHandleW.restype = ctypes.c_void_p
             shell32.Shell_NotifyIconW.argtypes = [ctypes.c_uint, ctypes.POINTER(NOTIFYICONDATAW)]
 
             nid_holder = [None]
+            tray_icons = {}
+            last_tray_state = ["", ""]
+
+            def _fmt_spd_short(b: float) -> str:
+                v = float(b or 0)
+                if v < 1024:
+                    return f"{int(v)} B/s"
+                if v < 1024 * 1024:
+                    return f"{v / 1024:.1f} KB/s"
+                return f"{v / (1024 * 1024):.1f} MB/s"
+
+            def _clean_label(s: str) -> str:
+                out = [ch for ch in str(s or "") if not (0x1F1E6 <= ord(ch) <= 0x1F1FF or ord(ch) >= 0x1F000)]
+                return re.sub(r"\s+", " ", "".join(out)).strip()
+
+            def _copy_clipboard_text(text: str) -> bool:
+                try:
+                    user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+                    user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+                    kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+                    kernel32.GlobalAlloc.restype = ctypes.c_void_p
+                    kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+                    kernel32.GlobalLock.restype = ctypes.c_void_p
+                    kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+                    if not user32.OpenClipboard(None):
+                        return False
+                    try:
+                        user32.EmptyClipboard()
+                        raw_bytes = (text + "\0").encode("utf-16-le")
+                        hmem = kernel32.GlobalAlloc(0x0042, len(raw_bytes))
+                        if not hmem:
+                            return False
+                        ptr = kernel32.GlobalLock(hmem)
+                        if not ptr:
+                            return False
+                        ctypes.memmove(ptr, raw_bytes, len(raw_bytes))
+                        kernel32.GlobalUnlock(hmem)
+                        user32.SetClipboardData(13, hmem)  # CF_UNICODETEXT = 13
+                        return True
+                    finally:
+                        user32.CloseClipboard()
+                except Exception:
+                    return False
+
+            def _refresh_tray_visual():
+                nid = nid_holder[0]
+                if nid is None:
+                    return
+                sp_on = bool(get_sysproxy_status().get("enabled"))
+                core_on = is_core_running()
+                with stats_lock:
+                    down = live_state.get("down", 0)
+                    up = live_state.get("up", 0)
+                    cur_node = _clean_label(live_state.get("current_node", ""))
+                    tun_on = bool(live_state.get("tun_enabled", False))
+                if core_on and tun_on:
+                    ikey = "tun"
+                    node_part = f"\n节点：{cur_node[:22]}" if cur_node else ""
+                    tip = f"{APP_NAME} · TUN全局网卡已连接{node_part}\n↓ {_fmt_spd_short(down)}  ↑ {_fmt_spd_short(up)}"
+                elif core_on and sp_on:
+                    ikey = "proxy"
+                    node_part = f"\n节点：{cur_node[:22]}" if cur_node else ""
+                    tip = f"{APP_NAME} · 系统代理已连接{node_part}\n↓ {_fmt_spd_short(down)}  ↑ {_fmt_spd_short(up)}"
+                elif core_on:
+                    ikey = "off"
+                    tip = f"{APP_NAME} · 内核运行中（系统代理未开）\n双击打开控制台"
+                else:
+                    ikey = "off"
+                    tip = f"{APP_NAME} v{APP_VERSION} · 未连接\n双击打开主界面，右键快捷菜单"
+                tip = tip[:124]
+                if last_tray_state[0] == ikey and last_tray_state[1] == tip:
+                    return
+                last_tray_state[0] = ikey
+                last_tray_state[1] = tip
+                if tray_icons.get(ikey):
+                    nid.hIcon = tray_icons[ikey]
+                nid.szTip = tip
+                shell32.Shell_NotifyIconW(NIM_MODIFY, ctypes.byref(nid))
 
             def _handle_menu(hwnd):
                 hmenu = user32.CreatePopupMenu()
                 if not hmenu:
                     return
+                sub_menus = []
+                node_candidates = []
+                primary_group = ""
                 try:
                     sp_on = bool(get_sysproxy_status().get("enabled"))
-                    running = is_core_running() or is_api_online()
+                    api_ok = is_api_online()
+                    running = is_core_running() or api_ok
                     has_cfg = CONFIG_FILE.exists()
                     pet_on = bool(desktop_pet and desktop_pet.is_pet_running())
+                    prefs = load_prefs()
+                    fav_set = set(prefs.get("fav_nodes") or [])
+                    with stats_lock:
+                        down = live_state.get("down", 0)
+                        cur_node = _clean_label(live_state.get("current_node", ""))
+                        cur_mode = live_state.get("mode", "rule")
+                        cur_scene = live_state.get("scene", "daily")
+                        tun_on = bool(live_state.get("tun_enabled", False))
+
+                    connected = running and (sp_on or tun_on)
+                    if connected:
+                        hdr = f"● 已连接{(' · ' + cur_node[:16]) if cur_node else ''} · ↓ {_fmt_spd_short(down)}"
+                    elif running:
+                        hdr = "◐ 内核就绪 · 未开系统代理"
+                    else:
+                        hdr = f"○ 未连接 · {APP_NAME} v{APP_VERSION}"
+                    user32.AppendMenuW(hmenu, MF_STRING | MF_GRAYED, 0, hdr)
+                    user32.AppendMenuW(hmenu, MF_SEPARATOR, 0, None)
                     user32.AppendMenuW(hmenu, MF_STRING, ID_OPEN, "打开轻舟主界面")
-                    user32.AppendMenuW(hmenu, MF_STRING, ID_TOGGLE_CONN, "断开连接" if running else ("立即连接" if has_cfg else "去导入订阅"))
-                    user32.AppendMenuW(hmenu, MF_STRING, ID_TOGGLE_SYSPROXY, "关闭系统代理" if sp_on else "开启系统代理")
-                    user32.AppendMenuW(hmenu, MF_STRING, ID_TOGGLE_PET, "隐藏桌面看板娘" if pet_on else "显示桌面看板娘")
+                    user32.AppendMenuW(hmenu, MF_STRING, ID_TOGGLE_CONN, "断开连接" if connected else ("一键连接" if has_cfg else "去导入订阅"))
+
+                    # 二级菜单：代理模式
+                    m_mode = user32.CreatePopupMenu()
+                    if m_mode:
+                        sub_menus.append(m_mode)
+                        user32.AppendMenuW(m_mode, MF_STRING | (MF_CHECKED if cur_mode == "rule" else 0), ID_MODE_RULE, "规则分流 (Rule)")
+                        user32.AppendMenuW(m_mode, MF_STRING | (MF_CHECKED if cur_mode == "global" else 0), ID_MODE_GLOBAL, "全局代理 (Global)")
+                        user32.AppendMenuW(m_mode, MF_STRING | (MF_CHECKED if cur_mode == "direct" else 0), ID_MODE_DIRECT, "全部直连 (Direct)")
+                        mode_lbl = {"rule": "规则", "global": "全局", "direct": "直连"}.get(cur_mode, "规则")
+                        user32.AppendMenuW(hmenu, MF_POPUP, m_mode, f"代理模式（{mode_lbl}）")
+
+                    # 二级菜单：快捷场景
+                    m_scene = user32.CreatePopupMenu()
+                    if m_scene:
+                        sub_menus.append(m_scene)
+                        user32.AppendMenuW(m_scene, MF_STRING | (MF_CHECKED if cur_scene == "daily" else 0), ID_SCENE_DAILY, "日常冲浪（锁定首选地区）")
+                        user32.AppendMenuW(m_scene, MF_STRING | (MF_CHECKED if cur_scene == "work" else 0), ID_SCENE_WORK, "AI / 办公专线（SG / JP）")
+                        user32.AppendMenuW(m_scene, MF_STRING | (MF_CHECKED if cur_scene == "saver" else 0), ID_SCENE_SAVER, "极简省流（全部直连）")
+                        user32.AppendMenuW(hmenu, MF_POPUP, m_scene, "一键场景模式")
+
+                    # 二级菜单：快速切换节点（优先展示收藏置顶节点）
+                    if api_ok:
+                        try:
+                            pdata = mihomo_request("GET", "/proxies", timeout=1.0)
+                            proxies = pdata.get("proxies", {})
+                            sel_groups = [(n, info) for n, info in proxies.items() if info.get("type") == "Selector" and n != "GLOBAL"]
+                            if sel_groups:
+                                primary_group, ginfo = sel_groups[0]
+                                raw_now = ginfo.get("now", "")
+                                all_nodes = list(ginfo.get("all") or [])
+                                favs = [n for n in all_nodes if n in fav_set]
+                                others = [n for n in all_nodes if n not in fav_set]
+                                ordered = favs + others
+                                if raw_now and raw_now in ordered and raw_now not in ordered[:16]:
+                                    node_candidates = [raw_now] + ordered[:15]
+                                else:
+                                    node_candidates = ordered[:16]
+                                if node_candidates:
+                                    m_nodes = user32.CreatePopupMenu()
+                                    if m_nodes:
+                                        sub_menus.append(m_nodes)
+                                        for idx, nname in enumerate(node_candidates):
+                                            star = "★ " if nname in fav_set else ""
+                                            lbl = f"{star}{_clean_label(nname) or nname}"
+                                            flags = MF_STRING | (MF_CHECKED if nname == raw_now else 0)
+                                            user32.AppendMenuW(m_nodes, flags, ID_NODE_BASE + idx, lbl[:42])
+                                        user32.AppendMenuW(hmenu, MF_POPUP, m_nodes, "快速切换节点")
+                        except Exception:
+                            pass
+
+                    user32.AppendMenuW(hmenu, MF_SEPARATOR, 0, None)
+                    user32.AppendMenuW(hmenu, MF_STRING | (MF_CHECKED if sp_on else 0), ID_TOGGLE_SYSPROXY, "系统代理")
+                    user32.AppendMenuW(hmenu, MF_STRING | (MF_CHECKED if pet_on else 0), ID_TOGGLE_PET, "桌面看板娘")
+                    p_port = get_proxy_port()
+                    user32.AppendMenuW(hmenu, MF_STRING, ID_COPY_PS_PROXY, f"复制终端代理命令 (:{p_port})")
                     user32.AppendMenuW(hmenu, MF_SEPARATOR, 0, None)
                     user32.AppendMenuW(hmenu, MF_STRING, ID_QUIT, "安全退出（关闭代理与内核）")
                     pt = wintypes.POINT()
@@ -2101,8 +2568,12 @@ def _start_tray_icon(url: str):
                         threading.Thread(target=open_desktop_window, args=(url,), daemon=True).start()
                     elif cmd == ID_TOGGLE_CONN:
                         def _toggle_conn():
-                            if is_core_running() or is_api_online():
+                            if connected:
                                 set_sysproxy(False)
+                                try:
+                                    set_tun(False)
+                                except Exception:
+                                    pass
                                 stop_core()
                             elif not CONFIG_FILE.exists():
                                 open_desktop_window(url)
@@ -2117,6 +2588,41 @@ def _start_tray_icon(url: str):
                         threading.Thread(target=set_sysproxy, args=(not sp_on,), daemon=True).start()
                     elif cmd == ID_TOGGLE_PET:
                         threading.Thread(target=set_pet_enabled, args=(not pet_on,), daemon=True).start()
+                    elif cmd == ID_COPY_PS_PROXY:
+                        pa = get_proxy_addr()
+                        hp = "http" + "://" + pa
+                        sp = "socks5" + "://" + pa
+                        ps_cmd = f'$env:HTTP_PROXY="{hp}"; $env:HTTPS_PROXY="{hp}"; $env:ALL_PROXY="{sp}"'
+                        _copy_clipboard_text(ps_cmd)
+                    elif cmd in (ID_MODE_RULE, ID_MODE_GLOBAL, ID_MODE_DIRECT):
+                        target_m = {ID_MODE_RULE: "rule", ID_MODE_GLOBAL: "global", ID_MODE_DIRECT: "direct"}[cmd]
+                        def _sw_mode():
+                            try:
+                                mihomo_request("PATCH", "/configs", {"mode": target_m}, timeout=3)
+                                with stats_lock:
+                                    live_state["mode"] = target_m
+                            except Exception:
+                                pass
+                        threading.Thread(target=_sw_mode, daemon=True).start()
+                    elif cmd in (ID_SCENE_DAILY, ID_SCENE_WORK, ID_SCENE_SAVER):
+                        target_sc = {ID_SCENE_DAILY: "daily", ID_SCENE_WORK: "work", ID_SCENE_SAVER: "saver"}[cmd]
+                        threading.Thread(target=apply_scene, args=(target_sc,), daemon=True).start()
+                    elif ID_NODE_BASE <= cmd < ID_NODE_BASE + len(node_candidates) and primary_group:
+                        chosen_node = node_candidates[cmd - ID_NODE_BASE]
+                        def _sw_node():
+                            try:
+                                safe_g = urllib.parse.quote(primary_group, safe="")
+                                mihomo_request("PUT", f"/proxies/{safe_g}", {"name": chosen_node}, timeout=3)
+                                with stats_lock:
+                                    live_state["current_node"] = chosen_node
+                                if chosen_node not in ("自动选择", "故障转移"):
+                                    pf = load_prefs()
+                                    if pf.get("lock_ip", True):
+                                        pf["pinned_node"] = chosen_node
+                                        save_prefs(pf)
+                            except Exception:
+                                pass
+                        threading.Thread(target=_sw_node, daemon=True).start()
                     elif cmd == ID_QUIT:
                         threading.Thread(target=shutdown_all, daemon=True).start()
                 finally:
@@ -2137,6 +2643,9 @@ def _start_tray_icon(url: str):
                         except Exception:
                             pass
                     return 0
+                if msg == WM_TIMER:
+                    _refresh_tray_visual()
+                    return 0
                 if msg == WM_TRAY:
                     if lparam == WM_LBUTTONDBLCLK:
                         threading.Thread(target=open_desktop_window, args=(url,), daemon=True).start()
@@ -2144,6 +2653,7 @@ def _start_tray_icon(url: str):
                         _handle_menu(hwnd)
                     return 0
                 if msg == WM_CLOSE:
+                    user32.KillTimer(hwnd, 1)
                     if nid_holder[0] is not None:
                         shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(nid_holder[0]))
                         nid_holder[0] = None
@@ -2169,19 +2679,27 @@ def _start_tray_icon(url: str):
                 return
             _tray_hwnd = hwnd
 
-            hicon = None
+            cx = user32.GetSystemMetrics(49) or 16
+            cy = user32.GetSystemMetrics(50) or 16
+
+            def _load_hicon(p_str: str):
+                hi = user32.LoadImageW(None, p_str, 1, cx, cy, 0x00000010)
+                if not hi:
+                    hi = user32.LoadImageW(None, p_str, 1, 0, 0, 0x00000010 | 0x00000040)
+                return hi
+
+            hicon_base = None
             try:
-                ico_path = str(ensure_xidu_icon())
-                # 显式按系统托盘小图标尺寸加载（SM_CXSMICON=49, SM_CYSMICON=50），避免高分屏/部分系统出现空白图标
-                cx = user32.GetSystemMetrics(49) or 16
-                cy = user32.GetSystemMetrics(50) or 16
-                hicon = user32.LoadImageW(None, ico_path, 1, cx, cy, 0x00000010)
-                if not hicon:
-                    hicon = user32.LoadImageW(None, ico_path, 1, 0, 0, 0x00000010 | 0x00000040)
+                hicon_base = _load_hicon(str(ensure_xidu_icon()))
             except Exception:
                 pass
-            if not hicon:
-                hicon = user32.LoadIconW(None, ctypes.c_void_p(32512))
+            if not hicon_base:
+                hicon_base = user32.LoadIconW(None, ctypes.c_void_p(32512))
+            for sk in ("off", "proxy", "tun"):
+                try:
+                    tray_icons[sk] = _load_hicon(str(ensure_tray_status_icon(sk))) or hicon_base
+                except Exception:
+                    tray_icons[sk] = hicon_base
 
             nid = NOTIFYICONDATAW()
             nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
@@ -2189,10 +2707,12 @@ def _start_tray_icon(url: str):
             nid.uID = 1
             nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
             nid.uCallbackMessage = WM_TRAY
-            nid.hIcon = hicon
+            nid.hIcon = tray_icons.get("off") or hicon_base
             nid.szTip = f"{APP_NAME} v{APP_VERSION}（双击打开，右键菜单）"
             nid_holder[0] = nid
             shell32.Shell_NotifyIconW(NIM_ADD, ctypes.byref(nid))
+            _refresh_tray_visual()
+            user32.SetTimer(hwnd, 1, 2500, None)
 
             msg = wintypes.MSG()
             while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
@@ -2221,6 +2741,7 @@ def _pet_get_state() -> dict:
         "node": cur_node or prefs.get("pinned_node", ""),
         "scene": scene,
         "style": prefs.get("ui_style", "anime"),
+        "theme": prefs.get("ui_theme", "light"),
         "size": int(prefs.get("pet_size", 184)),
     }
 
@@ -2316,6 +2837,14 @@ def set_ui_style(style: str) -> dict:
     prefs["ui_style"] = s
     save_prefs(prefs)
     return {"ok": True, "ui_style": s}
+
+
+def set_ui_theme(theme: str) -> dict:
+    t = "dark" if str(theme or "light").strip().lower() == "dark" else "light"
+    prefs = load_prefs()
+    prefs["ui_theme"] = t
+    save_prefs(prefs)
+    return {"ok": True, "ui_theme": t}
 
 
 def shutdown_all():
@@ -2519,7 +3048,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"error": "ui/index.html 不存在"}, 404)
                 return
             html_text = UI_FILE.read_text(encoding="utf-8")
-            token_script = f"<script>window.__QZ_TOKEN__ = {json.dumps(WEB_TOKEN)};</script></head>"
+            qs = urllib.parse.parse_qs(parsed.query)
+            is_fl = "true" if (_webview_window is not None and qs.get("frameless") == ["1"]) else "false"
+            token_script = f"<script>window.__QZ_TOKEN__ = {json.dumps(WEB_TOKEN)}; window.__QZ_FRAMELESS__ = {is_fl};</script></head>"
             if "</head>" in html_text:
                 html_text = html_text.replace("</head>", token_script, 1)
             else:
@@ -2549,6 +3080,8 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             with stats_lock:
+                live_state["mode"] = mode
+                live_state["tun_enabled"] = tun_enabled if api_online else False
                 spd = {
                     "up": live_state["up"],
                     "down": live_state["down"],
@@ -2595,6 +3128,10 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/memory":
             self._send_json(get_memory_info())
+            return
+
+        if path == "/api/connectivity":
+            self._send_json(probe_connectivity())
             return
 
         if path == "/api/profile":
@@ -2685,7 +3222,15 @@ class Handler(BaseHTTPRequestHandler):
                 if groups:
                     with stats_lock:
                         live_state["current_node"] = str(groups[0].get("now") or "")
-                self._send_json({"ok": True, "groups": groups, "delays": delays, "types": types})
+                prefs = load_prefs()
+                self._send_json({
+                    "ok": True,
+                    "groups": groups,
+                    "delays": delays,
+                    "types": types,
+                    "fav_nodes": list(prefs.get("fav_nodes") or []),
+                    "node_sort": prefs.get("node_sort", "default"),
+                })
             except Exception as e:
                 self._send_json({"ok": False, "error": str(e)}, 502)
             return
@@ -2769,6 +3314,18 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/style":
             body = self._read_json()
             self._send_json(set_ui_style(body.get("style", "anime")))
+            return
+        if path == "/api/theme":
+            body = self._read_json()
+            self._send_json(set_ui_theme(body.get("theme", "light")))
+            return
+        if path == "/api/settings/fav-nodes":
+            body = self._read_json()
+            self._send_json(set_fav_nodes(body.get("fav_nodes"), body.get("node_sort")))
+            return
+        if path == "/api/window":
+            body = self._read_json()
+            self._send_json(_control_webview_window(body.get("action", "")))
             return
         if path == "/api/tun":
             body = self._read_json()
@@ -2973,6 +3530,8 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 try:
                     mihomo_request("PATCH", "/configs", {"mode": mode}, timeout=3)
+                    with stats_lock:
+                        live_state["mode"] = mode
                     self._send_json({"ok": True, "mode": mode})
                 except Exception as e:
                     self._send_json({"ok": False, "error": f"切换模式失败：{e}"}, 502)
@@ -3206,14 +3765,21 @@ def main():
     try:
         if webview_mod is not None:
             threading.Thread(target=server.serve_forever, daemon=True).start()
+            init_bg = "#0c1316" if load_prefs().get("ui_theme") == "dark" else "#f4f8fa"
             win = webview_mod.create_window(
                 APP_NAME,
-                url,
+                f"{url}/?frameless=1",
                 width=1120,
-                height=750,
+                height=760,
                 min_size=(860, 580),
-                background_color="#f4f8fa",
+                background_color=init_bg,
+                frameless=True,
+                easy_drag=False,
+                resizable=True,
             )
+
+            def _on_shown():
+                threading.Timer(0.12, _apply_win11_rounded_corners).start()
 
             def _on_closing():
                 if _allow_window_close:
@@ -3224,6 +3790,10 @@ def main():
                     pass
                 return False
 
+            try:
+                win.events.shown += _on_shown
+            except Exception:
+                pass
             win.events.closing += _on_closing
             _webview_window = win
             _mark_window_launch()

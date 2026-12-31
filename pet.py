@@ -82,13 +82,22 @@ STYLE_QUOTES = {
     },
 }
 
-# (bg_argb, text_argb, border_argb, particle_heart_argb, particle_star_argb)
+# 日间清透琉璃色板 (bg_argb, text_argb, border_argb, particle_heart_argb, particle_star_argb)
 STYLE_BUBBLE_PALETTES = {
     "anime": (0xF2FFFFFF, 0xFF134046, 0xE020B2AA, 0xFFFF6B9D, 0xFF2DD4BF),
     "xianxia": (0xF4FCF7EA, 0xFF3E2D1A, 0xE5B8893A, 0xFFF472B6, 0xFFEAB308),
     "apocalypse": (0xF4FDF5E8, 0xFF5C2D12, 0xE5D97706, 0xFFFB7185, 0xFFF59E0B),
     "cyberpunk": (0xF2F0F9FF, 0xFF0C4A6E, 0xE506B6D4, 0xFFE879F9, 0xFF22D3EE),
     "minimal": (0xF5F8FAFC, 0xFF0F172A, 0xD894A3B8, 0xFFFB7185, 0xFF38BDF8),
+}
+
+# 夜间暗黑琉璃色板：深色黑曜石半透底 + 柔和莹白字 + 主题霓虹琉璃描边
+STYLE_DARK_BUBBLE_PALETTES = {
+    "anime": (0xEE0F1B1E, 0xFFE6FAFC, 0xEC2DD4BF, 0xFFFF7AA8, 0xFF5EEAD4),
+    "xianxia": (0xEE1A1611, 0xFFF7EBD2, 0xECD9A441, 0xFFF472B6, 0xFFFCD34D),
+    "apocalypse": (0xEE1E1612, 0xFFFCEAD9, 0xECF97316, 0xFFFB7185, 0xFFFBBF24),
+    "cyberpunk": (0xEE0B1322, 0xFFE2F3FF, 0xF022D3EE, 0xFFE879F9, 0xFF38BDF8),
+    "minimal": (0xEE111827, 0xFFF1F5F9, 0xDC64748B, 0xFFFB7185, 0xFF7DD3FC),
 }
 
 
@@ -461,17 +470,20 @@ def start_pet(
 
         palette_res = {
             "style": None,
+            "theme": None,
             "brush_bg": ctypes.c_void_p(),
             "brush_txt": ctypes.c_void_p(),
             "pen_border": ctypes.c_void_p(),
+            "pen_glow": ctypes.c_void_p(),
             "heart_argb": 0xFFFF6B9D,
             "star_argb": 0xFF2DD4BF,
             "txt_argb": 0xFF134046,
         }
 
-        def _apply_bubble_palette(style_name: str):
+        def _apply_bubble_palette(style_name: str, theme_name: str = "light"):
             s = style_name if style_name in STYLE_BUBBLE_PALETTES else "anime"
-            if palette_res["style"] == s and palette_res["brush_bg"].value:
+            t = "dark" if theme_name == "dark" else "light"
+            if palette_res["style"] == s and palette_res["theme"] == t and palette_res["brush_bg"].value:
                 return
             if palette_res["brush_bg"].value:
                 gdiplus.GdipDeleteBrush(palette_res["brush_bg"])
@@ -482,16 +494,23 @@ def start_pet(
             if palette_res["pen_border"].value:
                 gdiplus.GdipDeletePen(palette_res["pen_border"])
                 palette_res["pen_border"] = ctypes.c_void_p()
-            bg_c, txt_c, bd_c, heart_c, star_c = STYLE_BUBBLE_PALETTES[s]
+            if palette_res["pen_glow"].value:
+                gdiplus.GdipDeletePen(palette_res["pen_glow"])
+                palette_res["pen_glow"] = ctypes.c_void_p()
+            table = STYLE_DARK_BUBBLE_PALETTES if t == "dark" else STYLE_BUBBLE_PALETTES
+            bg_c, txt_c, bd_c, heart_c, star_c = table[s]
             gdiplus.GdipCreateSolidFill(bg_c, ctypes.byref(palette_res["brush_bg"]))
             gdiplus.GdipCreateSolidFill(txt_c, ctypes.byref(palette_res["brush_txt"]))
-            gdiplus.GdipCreatePen1(bd_c, ctypes.c_float(1.6), 2, ctypes.byref(palette_res["pen_border"]))
+            gdiplus.GdipCreatePen1(bd_c, ctypes.c_float(1.55), 2, ctypes.byref(palette_res["pen_border"]))
+            glow_c = ((0x3A if t == "dark" else 0x1E) << 24) | (bd_c & 0x00FFFFFF)
+            gdiplus.GdipCreatePen1(glow_c, ctypes.c_float(3.6), 2, ctypes.byref(palette_res["pen_glow"]))
             palette_res["heart_argb"] = heart_c
             palette_res["star_argb"] = star_c
             palette_res["txt_argb"] = txt_c
             palette_res["style"] = s
+            palette_res["theme"] = t
 
-        _apply_bubble_palette("anime")
+        _apply_bubble_palette("anime", "light")
 
         screen_dc = user32.GetDC(None)
         mem_dc = gdi32.CreateCompatibleDC(screen_dc)
@@ -547,6 +566,7 @@ def start_pet(
             "node": "",
             "scene": "daily",
             "style": "anime",
+            "theme": "light",
             "bubble_text": _time_greeting(),
             "bubble_until": time.time() + 4.2,
             "dragging": False,
@@ -667,8 +687,15 @@ def start_pet(
                 if st["dock_side"]:
                     _snap_to_dock_edge()
             new_style = str(info.get("style") or "anime")
+            new_theme = "dark" if str(info.get("theme") or "light") == "dark" else "light"
+            prev_theme = st.get("theme")
             st["style"] = new_style
-            _apply_bubble_palette(new_style)
+            st["theme"] = new_theme
+            _apply_bubble_palette(new_style, new_theme)
+            if announce_change and prev_theme and prev_theme != new_theme:
+                st["bubble_text"] = "夜琉璃护眼模式已同步~" if new_theme == "dark" else "日间明亮模式已同步~"
+                st["bubble_until"] = time.time() + 2.6
+                _trigger_bounce(0.09)
 
             now = time.time()
             if announce_change and st["last_connected"] is not None and conn != st["last_connected"]:
@@ -819,6 +846,8 @@ def start_pet(
             gdiplus.GdipAddPathArc(path, bx, by + bh - d, d, d, 90.0, 90.0)
             gdiplus.GdipClosePathFigure(path)
 
+            if palette_res["pen_glow"].value:
+                gdiplus.GdipDrawPath(gfx, palette_res["pen_glow"], path)
             gdiplus.GdipFillPath(gfx, palette_res["brush_bg"], path)
             gdiplus.GdipDrawPath(gfx, palette_res["pen_border"], path)
             gdiplus.GdipDeletePath(path)
@@ -860,7 +889,7 @@ def start_pet(
             has_particles = bool(st["particles"])
             frame_key = (
                 st["x"], st["y"], draw_w, draw_h, dy + lift_y, peek_dx,
-                st["style"], st["connected"], vis_bubble,
+                st["style"], st["theme"], st["connected"], vis_bubble,
             )
             if not force and not has_particles and st.get("_last_frame_key") == frame_key:
                 return
@@ -1288,6 +1317,8 @@ def start_pet(
                 gdiplus.GdipDeleteBrush(palette_res["brush_txt"])
             if palette_res["pen_border"].value:
                 gdiplus.GdipDeletePen(palette_res["pen_border"])
+            if palette_res["pen_glow"].value:
+                gdiplus.GdipDeletePen(palette_res["pen_glow"])
             if gp_font.value:
                 gdiplus.GdipDeleteFont(gp_font)
             if gp_zzz_font.value:

@@ -50,8 +50,31 @@
       --bad-soft: rgba(225, 29, 72, 0.12);
       --shadow: 0 10px 30px rgba(15, 31, 36, 0.08), 0 1px 2px rgba(15, 31, 36, 0.05);
     }
-    /* ---- 风格皮肤引擎（全系明亮通透）：二次元 / 仙侠古风 / 末世废土 / 赛博科技 / 极简办公 ---- */
-    [data-style="xianxia"] {
+    /* ---- 风格皮肤引擎（支持日间明亮 / 夜间暗黑琉璃双形态） ---- */
+    [data-theme="dark"] {
+      --bg: #0b1318;
+      --card: rgba(12, 22, 30, min(0.92, calc(var(--card-alpha) + 0.16)));
+      --surface: rgba(18, 32, 43, min(0.95, calc(var(--card-alpha) + 0.20)));
+      --hover: rgba(28, 46, 60, min(0.98, calc(var(--card-alpha) + 0.30)));
+      --border: rgba(94, 234, 212, 0.24);
+      --text: #eef6f7;
+      --muted: #9ab4bd;
+      --accent: #2dd4bf;
+      --accent-ink: #042f2e;
+      --accent-soft: rgba(45, 212, 191, 0.18);
+      --ok: #34d399;
+      --ok-soft: rgba(52, 211, 153, 0.18);
+      --warn: #fbbf24;
+      --warn-soft: rgba(251, 191, 36, 0.18);
+      --bad: #fb7185;
+      --bad-soft: rgba(251, 113, 133, 0.18);
+      --shadow: 0 14px 34px rgba(0, 0, 0, 0.42);
+    }
+    [data-theme="dark"] body::after {
+      background: linear-gradient(180deg, rgba(6, 12, 18, 0.36), rgba(6, 12, 18, 0.58));
+    }
+
+    [data-theme="light"][data-style="xianxia"] {
       --bg: #f6f1e4;
       --card: rgba(252, 248, 238, var(--card-alpha));
       --surface: rgba(250, 244, 230, calc(var(--card-alpha) + 0.02));
@@ -67,6 +90,22 @@
       --radius: 14px;
       --shadow: 0 10px 28px rgba(74, 53, 22, 0.12);
     }
+    [data-theme="dark"][data-style="xianxia"] {
+      --bg: #13100b;
+      --card: rgba(24, 19, 14, min(0.92, calc(var(--card-alpha) + 0.18)));
+      --surface: rgba(34, 27, 19, min(0.95, calc(var(--card-alpha) + 0.22)));
+      --hover: rgba(48, 38, 26, min(0.98, calc(var(--card-alpha) + 0.30)));
+      --border: rgba(217, 164, 65, 0.34);
+      --text: #f7efe0;
+      --muted: #c2b092;
+      --accent: #e2ab48;
+      --accent-ink: #1e1506;
+      --accent-soft: rgba(226, 171, 72, 0.18);
+      --ok: #34d399;
+      --ok-soft: rgba(52, 211, 153, 0.16);
+      --radius: 14px;
+      --shadow: 0 14px 34px rgba(10, 7, 3, 0.48);
+    }
     [data-style="xianxia"] .hero-title,
     [data-style="xianxia"] .brand-text strong,
     [data-style="xianxia"] .card-hd h3 {
@@ -79,7 +118,7 @@
       box-shadow: 0 6px 16px rgba(180, 125, 42, 0.3);
     }
 
-    [data-style="apocalypse"] {
+    [data-theme="light"][data-style="apocalypse"] {
       --bg: #f4ebe0;
       --card: rgba(253, 246, 236, var(--card-alpha));
       --surface: rgba(250, 240, 226, calc(var(--card-alpha) + 0.02));
@@ -96,17 +135,34 @@
       --radius: 10px;
       --shadow: 0 10px 26px rgba(92, 52, 18, 0.12);
     }
+    [data-theme="dark"][data-style="apocalypse"] {
+      --bg: #140f0c;
+      --card: rgba(27, 18, 13, min(0.92, calc(var(--card-alpha) + 0.18)));
+      --surface: rgba(38, 25, 18, min(0.95, calc(var(--card-alpha) + 0.22)));
+      --hover: rgba(54, 35, 24, min(0.98, calc(var(--card-alpha) + 0.30)));
+      --border: rgba(249, 115, 22, 0.34);
+      --text: #faeee5;
+      --muted: #c4a38e;
+      --accent: #fb923c;
+      --accent-ink: #270f02;
+      --accent-soft: rgba(251, 146, 60, 0.18);
+      --ok: #a3e635;
+      --ok-soft: rgba(163, 230, 53, 0.16);
+      --warn: #fbbf24;
+      --radius: 10px;
+      --shadow: 0 14px 34px rgba(12, 6, 3, 0.48);
+    }
     [data-style="apocalypse"] .brand-mark {
       background: linear-gradient(135deg, #f97316, #c2410c);
       color: #fff7ed;
       border-radius: 8px;
       box-shadow: 0 6px 16px rgba(234, 88, 12, 0.3);
     }
-    [data-style="apocalypse"] body::after {
+    [data-theme="light"][data-style="apocalypse"] body::after {
       background: linear-gradient(180deg, rgba(255, 248, 238, 0.08), rgba(255, 237, 213, 0.18));
     }
 
-    [data-style="cyberpunk"] {
+    [data-theme="light"][data-style="cyberpunk"] {
       --bg: #eaf4ff;
       --card: rgba(244, 249, 255, var(--card-alpha));
       --surface: rgba(236, 245, 255, calc(var(--card-alpha) + 0.04));
@@ -122,18 +178,34 @@
       --radius: 12px;
       --shadow: 0 8px 26px rgba(14, 165, 233, 0.14);
     }
+    [data-theme="dark"][data-style="cyberpunk"] {
+      --bg: #070c18;
+      --card: rgba(11, 19, 38, min(0.92, calc(var(--card-alpha) + 0.18)));
+      --surface: rgba(17, 29, 54, min(0.95, calc(var(--card-alpha) + 0.22)));
+      --hover: rgba(26, 44, 78, min(0.98, calc(var(--card-alpha) + 0.30)));
+      --border: rgba(56, 189, 248, 0.42);
+      --text: #eaf4ff;
+      --muted: #8fb2d9;
+      --accent: #22d3ee;
+      --accent-ink: #031d29;
+      --accent-soft: rgba(34, 211, 238, 0.18);
+      --ok: #34d399;
+      --ok-soft: rgba(52, 211, 153, 0.16);
+      --radius: 12px;
+      --shadow: 0 14px 36px rgba(2, 8, 23, 0.52);
+    }
     [data-style="cyberpunk"] .brand-mark {
       background: linear-gradient(135deg, #06b6d4, #8b5cf6);
       color: #ffffff;
       box-shadow: 0 6px 16px rgba(6, 182, 212, 0.35);
     }
     [data-style="cyberpunk"] .card {
-      box-shadow: 0 0 0 1px rgba(139, 92, 246, 0.14), var(--shadow);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 0 0 1px rgba(139, 92, 246, 0.18), var(--shadow);
     }
 
     [data-style="minimal"] body::before { opacity: 0; }
     [data-style="minimal"] body::after { background: var(--bg); }
-    [data-style="minimal"] {
+    [data-theme="light"][data-style="minimal"] {
       --bg: #f1f5f9;
       --card: rgba(255, 255, 255, 0.98);
       --surface: rgba(248, 250, 252, 0.98);
@@ -145,6 +217,19 @@
       --accent-ink: #ffffff;
       --radius: 14px;
       --shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+    }
+    [data-theme="dark"][data-style="minimal"] {
+      --bg: #0b1120;
+      --card: rgba(15, 23, 42, 0.96);
+      --surface: rgba(30, 41, 59, 0.94);
+      --hover: rgba(51, 65, 85, 0.98);
+      --border: rgba(148, 163, 184, 0.16);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-ink: #082f49;
+      --radius: 14px;
+      --shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
     }
 
     .style-grid {
@@ -349,7 +434,87 @@
     }
     .icon-btn:hover { border-color: var(--accent); color: var(--accent); transform: translateY(-1px); }
 
-    .wrap { position: relative; z-index: 2; flex: 1; min-width: 0; max-width: 1080px; margin: 0 auto; padding: 22px 24px 36px; }
+    body.is-frameless::after {
+      box-shadow: inset 0 0 0 1px var(--border);
+    }
+    .wrap { position: relative; z-index: 2; flex: 1; min-width: 0; max-width: 1100px; margin: 0 auto; padding: 12px 24px 34px; display: flex; flex-direction: column; gap: 12px; }
+    .qz-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      min-height: 36px;
+      user-select: none;
+    }
+    .qz-drag {
+      flex: 1;
+      min-width: 60px;
+      height: 36px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 600;
+      padding-left: 2px;
+    }
+    .qz-drag-dot {
+      width: 7px; height: 7px; border-radius: 50%; background: var(--muted); opacity: 0.65; transition: 0.25s;
+    }
+    .qz-drag-dot.on { background: var(--ok); opacity: 1; box-shadow: 0 0 8px var(--ok); }
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    .glass-pill {
+      height: 31px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      backdrop-filter: blur(var(--card-blur));
+      -webkit-backdrop-filter: blur(var(--card-blur));
+      color: var(--text);
+      font-size: 12px;
+      font-weight: 650;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: 0.16s ease;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    }
+    .glass-pill:hover { border-color: var(--accent); color: var(--accent); transform: translateY(-1px); }
+    .win-ctrls {
+      display: none;
+      align-items: center;
+      gap: 2px;
+      padding: 2px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      backdrop-filter: blur(var(--card-blur));
+      -webkit-backdrop-filter: blur(var(--card-blur));
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    }
+    body.is-frameless .win-ctrls { display: inline-flex; }
+    .win-btn {
+      width: 30px;
+      height: 26px;
+      border: none;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--text);
+      display: inline-grid;
+      place-items: center;
+      cursor: pointer;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+    .win-btn:hover { background: var(--hover); color: var(--accent); }
+    .win-btn.win-close:hover { background: #e11d48; color: #ffffff; }
+
     .page { display: none; flex-direction: column; gap: 16px; }
     .page.active {
       display: flex;
@@ -464,7 +629,9 @@
       white-space: nowrap;
       padding: 5px 12px;
       border-radius: 999px;
-      background: rgba(255, 255, 255, 0.94);
+      background: var(--card);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
       color: var(--text);
       border: 1px solid var(--accent);
       box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
@@ -590,13 +757,50 @@
     .nodes { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 11px; }
     .node {
       background: var(--card); border: 1.5px solid var(--border); border-radius: 16px;
-      padding: 14px; cursor: pointer; display: flex; flex-direction: column; gap: 12px; transition: 0.16s;
+      padding: 14px; cursor: pointer; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; transition: 0.16s;
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38);
     }
     .node:hover { border-color: var(--accent); background: var(--hover); transform: translateY(-2px); }
+    .node.is-fav { border-color: color-mix(in srgb, #f59e0b 45%, var(--border)); }
     .node.selected { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 16%, transparent); }
-    .node-name { font-size: 13.5px; font-weight: 650; word-break: break-word; display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+    .node-hd { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
+    .node-name { font-size: 13.5px; font-weight: 650; word-break: break-word; display: flex; align-items: center; flex-wrap: wrap; gap: 5px; flex: 1; min-width: 0; }
+    .node-star {
+      border: none; background: transparent; color: color-mix(in srgb, var(--muted) 55%, transparent);
+      font-size: 15px; line-height: 1; padding: 2px 4px; border-radius: 6px; cursor: pointer;
+      flex-shrink: 0; transition: transform 0.15s ease, color 0.15s ease;
+    }
+    .node-star:hover { transform: scale(1.2); color: #f59e0b; }
+    .node-star.on { color: #f59e0b; text-shadow: 0 0 8px rgba(245, 158, 11, 0.35); }
     .node-bot { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; color: var(--muted); }
+
+    .probe-grid { display: flex; flex-direction: column; gap: 12px; }
+    .probe-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .probe-ip-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .probe-ip-badge {
+      font-family: Consolas, monospace; font-size: 13px; font-weight: 700;
+      padding: 3px 10px; border-radius: 8px; background: var(--surface); border: 1px solid var(--border); color: var(--text);
+    }
+    .probe-sites { display: grid; grid-template-columns: repeat(4, 1fr); gap: 9px; }
+    @media (max-width: 720px) { .probe-sites { grid-template-columns: repeat(2, 1fr); } }
+    .probe-site {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      padding: 8px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border);
+      font-size: 12.5px; font-weight: 650;
+    }
+    .probe-site .ps-name { display: inline-flex; align-items: center; gap: 6px; }
+    .probe-site .ps-dot { width: 7px; height: 7px; border-radius: 50%; background: color-mix(in srgb, var(--muted) 45%, transparent); }
+    .probe-site.ok .ps-dot { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+    .probe-site.warn .ps-dot { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
+    .probe-site.bad .ps-dot { background: var(--bad); box-shadow: 0 0 0 3px var(--bad-soft); }
+    .probe-site .ps-ms { font-size: 12px; font-weight: 700; color: var(--muted); }
+    .probe-site.ok .ps-ms { color: var(--ok); }
+    .probe-site.warn .ps-ms { color: var(--warn); }
+    .probe-site.bad .ps-ms { color: var(--bad); }
+    .term-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+      padding-top: 11px; border-top: 1px solid var(--border); font-size: 12px;
+    }
     .reg-badge {
       display: inline-flex; align-items: center; justify-content: center;
       padding: 1px 6px; border-radius: 6px; font-size: 10.5px; font-weight: 800;
@@ -604,20 +808,88 @@
       background: var(--accent-soft); color: var(--accent);
       border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
     }
-    .reg-hk { background: rgba(13, 148, 136, 0.14); color: #0f766e; }
-    .reg-jp { background: rgba(244, 63, 94, 0.13); color: #be123c; }
-    .reg-sg { background: rgba(16, 185, 129, 0.14); color: #047857; }
-    .reg-tw { background: rgba(99, 102, 241, 0.14); color: #4338ca; }
-    .reg-us { background: rgba(14, 165, 233, 0.14); color: #0369a1; }
-    .reg-kr { background: rgba(139, 92, 246, 0.14); color: #6d28d9; }
-    .reg-eu { background: rgba(217, 119, 6, 0.14); color: #b45309; }
-    .reg-auto { background: rgba(100, 116, 139, 0.14); color: #475569; }
-    .ping { font-weight: 700; color: var(--accent); cursor: pointer; }
+    .reg-hk { background: rgba(13, 148, 136, 0.15); color: #0f766e; }
+    .reg-jp { background: rgba(244, 63, 94, 0.14); color: #be123c; }
+    .reg-sg { background: rgba(16, 185, 129, 0.15); color: #047857; }
+    .reg-tw { background: rgba(99, 102, 241, 0.15); color: #4338ca; }
+    .reg-us { background: rgba(14, 165, 233, 0.15); color: #0369a1; }
+    .reg-kr { background: rgba(139, 92, 246, 0.15); color: #6d28d9; }
+    .reg-eu { background: rgba(217, 119, 6, 0.15); color: #b45309; }
+    .reg-auto { background: rgba(100, 116, 139, 0.15); color: #475569; }
+    [data-theme="dark"] .reg-hk { background: rgba(45, 212, 191, 0.18); color: #5eead4; }
+    [data-theme="dark"] .reg-jp { background: rgba(251, 113, 133, 0.18); color: #fda4af; }
+    [data-theme="dark"] .reg-sg { background: rgba(52, 211, 153, 0.18); color: #6ee7b7; }
+    [data-theme="dark"] .reg-tw { background: rgba(129, 140, 248, 0.20); color: #a5b4fc; }
+    [data-theme="dark"] .reg-us { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; }
+    [data-theme="dark"] .reg-kr { background: rgba(167, 139, 250, 0.20); color: #c4b5fd; }
+    [data-theme="dark"] .reg-eu { background: rgba(251, 191, 36, 0.18); color: #fcd34d; }
+    [data-theme="dark"] .reg-auto { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; }
+
+    .region-bar { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+    .reg-filter-pill {
+      border: 1px solid var(--border); background: var(--surface); color: var(--muted);
+      padding: 4px 11px; border-radius: 999px; font-size: 12px; font-weight: 650;
+      cursor: pointer; display: inline-flex; align-items: center; gap: 5px; transition: 0.15s;
+    }
+    .reg-filter-pill:hover { border-color: var(--accent); color: var(--text); }
+    .reg-filter-pill.active {
+      background: var(--accent-soft); border-color: var(--accent); color: var(--accent);
+    }
+    .reg-filter-cnt { font-size: 10.5px; opacity: 0.78; font-weight: 700; }
+
+    .ping {
+      font-weight: 700; color: var(--accent); cursor: pointer;
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 2px 7px; border-radius: 999px; background: var(--surface);
+      border: 1px solid transparent; transition: 0.14s;
+    }
+    .ping:hover { border-color: var(--accent); }
     .ping-ok { color: var(--ok); }
     .ping-warn { color: var(--warn); }
     .ping-bad { color: var(--bad); }
+    .sig-bars { display: inline-flex; align-items: flex-end; gap: 2px; height: 12px; }
+    .sig-bars i {
+      display: block; width: 2.5px; border-radius: 99px;
+      background: color-mix(in srgb, var(--muted) 30%, transparent);
+      transition: background 0.2s;
+    }
+    .sig-bars i:nth-child(1) { height: 4px; }
+    .sig-bars i:nth-child(2) { height: 6.5px; }
+    .sig-bars i:nth-child(3) { height: 9px; }
+    .sig-bars i:nth-child(4) { height: 12px; }
+    .sig-bars.lv-4 i { background: var(--ok); }
+    .sig-bars.lv-3 i:nth-child(-n+3) { background: var(--ok); }
+    .sig-bars.lv-2 i:nth-child(-n+2) { background: var(--warn); }
+    .sig-bars.lv-1 i:nth-child(1) { background: var(--bad); }
 
     .insight-grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 14px; }
+    .chart-box { position: relative; width: 100%; }
+    .chart-tooltip {
+      position: absolute; top: 8px; left: 0;
+      padding: 7px 11px; border-radius: 10px;
+      background: var(--card); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--accent); color: var(--text);
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.2);
+      font-size: 11.5px; line-height: 1.45; pointer-events: none;
+      opacity: 0; transform: translate(-50%, 4px); transition: opacity 0.14s ease, transform 0.14s ease;
+      white-space: nowrap; z-index: 15;
+    }
+    .chart-tooltip.show { opacity: 1; transform: translate(-50%, 0); }
+    .donut-wrap {
+      display: flex; align-items: center; gap: 16px;
+      padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--border);
+    }
+    .donut-svg-box { position: relative; width: 84px; height: 84px; flex-shrink: 0; display: grid; place-items: center; }
+    .donut-center {
+      position: absolute; inset: 0; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; line-height: 1.1; pointer-events: none;
+    }
+    .donut-center strong { font-size: 14px; font-weight: 800; }
+    .donut-center span { font-size: 10px; color: var(--muted); margin-top: 2px; }
+    .donut-legend { flex: 1; display: flex; flex-direction: column; gap: 7px; font-size: 12px; }
+    .donut-leg-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .donut-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; }
+
     .chain { display: flex; align-items: center; gap: 6px; font-size: 12px; flex-wrap: wrap; }
     .chip {
       padding: 2px 8px; border-radius: 7px; background: var(--surface); color: var(--muted); font-size: 11px; font-weight: 600;
@@ -661,7 +933,7 @@
   <div class="app-shell">
     <aside class="sidebar">
       <div class="sidebar-top">
-        <div class="brand">
+        <div class="brand pywebview-drag-region">
           <div class="brand-mark">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
               <path d="M3 16c3-6 6-6 9 0s6 6 9 0"/>
@@ -705,6 +977,30 @@
     </aside>
 
     <main class="wrap">
+      <header class="qz-topbar" id="qzTopbar">
+        <div class="qz-drag pywebview-drag-region" id="qzDragZone" title="按住拖动窗口，双击最大化/还原">
+          <span id="topStatusDot" class="qz-drag-dot"></span>
+          <span id="topStatusTxt">轻舟 · 准备就绪</span>
+        </div>
+        <div class="topbar-actions">
+          <button class="glass-pill" id="btnToggleTheme" type="button" title="切换日间明亮 / 夜间暗黑琉璃模式">
+            <span id="themeBtnIco">🌙</span>
+            <span id="themeBtnTxt">夜琉璃</span>
+          </button>
+          <div class="win-ctrls" id="winCtrls">
+            <button class="win-btn" id="btnWinMin" type="button" title="最小化">
+              <svg width="12" height="12" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><line x1="2" y1="6" x2="10" y2="6"/></svg>
+            </button>
+            <button class="win-btn" id="btnWinMax" type="button" title="最大化 / 还原">
+              <svg id="icoWinMax" width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="8" height="8" rx="1.5"/></svg>
+            </button>
+            <button class="win-btn win-close" id="btnWinClose" type="button" title="收起到系统托盘（后台保持连接）">
+              <svg width="12" height="12" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5"/></svg>
+            </button>
+          </div>
+        </div>
+      </header>
+
       <section id="page-home" class="page active">
       <div id="heroCard" class="card hero">
         <div class="hero-left">
@@ -755,6 +1051,34 @@
             <div id="tunDesc" class="sub" style="margin-top:3px;">全局接管所有软件、游戏与命令行（默认关闭）</div>
           </div>
           <button id="btnToggleTun" class="btn">已关闭</button>
+        </div>
+      </div>
+
+      <div class="card" style="padding:16px 20px;">
+        <div class="probe-grid">
+          <div class="probe-top">
+            <div class="probe-ip-wrap">
+              <strong style="font-size:14px;">出口与连通速查</strong>
+              <span id="probeIpBadge" class="probe-ip-badge">未检测</span>
+              <button id="btnToggleIpMask" class="btn xs" type="button" title="显示或隐藏完整出口 IP（防截图泄露）" style="display:none;">👁 显示</button>
+              <span id="probeLocTxt" class="sub">点击右侧一键实测出口归属地与主流站点延迟</span>
+            </div>
+            <button id="btnProbeConn" class="btn primary" type="button">⚡ 速查连通性</button>
+          </div>
+          <div class="probe-sites" id="probeSitesGrid">
+            <div class="probe-site" data-probe-site="google"><span class="ps-name"><i class="ps-dot"></i>Google</span><span class="ps-ms">--</span></div>
+            <div class="probe-site" data-probe-site="github"><span class="ps-name"><i class="ps-dot"></i>GitHub</span><span class="ps-ms">--</span></div>
+            <div class="probe-site" data-probe-site="chatgpt"><span class="ps-name"><i class="ps-dot"></i>ChatGPT</span><span class="ps-ms">--</span></div>
+            <div class="probe-site" data-probe-site="youtube"><span class="ps-name"><i class="ps-dot"></i>YouTube</span><span class="ps-ms">--</span></div>
+          </div>
+          <div class="term-bar">
+            <span class="sub">📋 <strong>命令行终端代理</strong>（端口 <code id="termPortTxt">7890</code>，一键复制粘贴到终端即可生效）</span>
+            <div class="row" style="gap:6px;">
+              <button class="btn xs" type="button" data-copy-shell="ps">PowerShell</button>
+              <button class="btn xs" type="button" data-copy-shell="cmd">CMD</button>
+              <button class="btn xs" type="button" data-copy-shell="bash">Bash / Git</button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -811,12 +1135,14 @@
       <div class="card-hd">
         <h2 style="margin:0;font-size:20px;">节点切换</h2>
         <div class="row">
-          <input id="nodeSearch" class="input" type="text" placeholder="搜索地区或节点..." style="width:180px;" />
+          <input id="nodeSearch" class="input" type="text" placeholder="搜索地区或节点..." style="width:175px;" />
+          <button class="btn" id="btnSortDelay" type="button" title="切换按延迟从低到高排序（收藏节点始终置顶）">⚡ 按延迟排序</button>
           <button class="btn primary" id="btnTestAll">一键测速</button>
           <button class="btn" id="btnRefreshNodes">刷新</button>
         </div>
       </div>
       <div id="groupTabs" class="tabs"></div>
+      <div id="regionFilterBar" class="region-bar"></div>
       <div id="nodesGrid" class="nodes"></div>
     </section>
 
@@ -836,11 +1162,32 @@
 
       <div class="insight-grid">
         <div class="card">
-          <div class="card-hd"><h3>流量趋势</h3><span id="ctxTotalTxt" class="sub">0 B</span></div>
-          <svg id="barChart" width="100%" height="165" viewBox="0 0 500 165"></svg>
+          <div class="card-hd"><h3>流量趋势（悬停查看时段明细）</h3><span id="ctxTotalTxt" class="sub">0 B</span></div>
+          <div class="chart-box" id="barChartBox">
+            <div id="chartTooltip" class="chart-tooltip"></div>
+            <svg id="barChart" width="100%" height="178" viewBox="0 0 500 178"></svg>
+          </div>
         </div>
         <div class="card">
-          <div class="card-hd"><h3>节点 & 应用占用</h3><span id="ctxRouteTxt" class="sub">-</span></div>
+          <div class="card-hd"><h3>分流占比 & 节点排行</h3><span id="ctxRouteTxt" class="sub">-</span></div>
+          <div class="donut-wrap" id="routeDonutWrap">
+            <div class="donut-svg-box">
+              <svg width="84" height="84" viewBox="0 0 84 84">
+                <circle cx="42" cy="42" r="33" fill="none" stroke="var(--surface)" stroke-width="10" />
+                <circle id="donutDirectArc" cx="42" cy="42" r="33" fill="none" stroke="var(--ok)" stroke-width="10" stroke-dasharray="0 208" transform="rotate(-90 42 42)" style="transition:stroke-dasharray .35s ease, stroke-dashoffset .35s ease;" />
+                <circle id="donutProxyArc" cx="42" cy="42" r="33" fill="none" stroke="var(--accent)" stroke-width="10" stroke-linecap="round" stroke-dasharray="0 208" transform="rotate(-90 42 42)" style="transition:stroke-dasharray .35s ease;" />
+              </svg>
+              <div class="donut-center">
+                <strong id="donutMainPct">0%</strong>
+                <span id="donutMainLbl">代理占比</span>
+              </div>
+            </div>
+            <div class="donut-legend">
+              <div class="donut-leg-row"><span><i class="donut-dot" style="background:var(--accent);"></i>代理转发</span><strong id="legProxyVal">0 B</strong></div>
+              <div class="donut-leg-row"><span><i class="donut-dot" style="background:var(--ok);"></i>本地直连</span><strong id="legDirectVal">0 B</strong></div>
+              <div class="donut-leg-row" id="legRejectRow" style="display:none;"><span><i class="donut-dot" style="background:var(--bad);"></i>广告/规则拦截</span><strong id="legRejectVal">0 B</strong></div>
+            </div>
+          </div>
           <div id="rankNodes"></div>
         </div>
       </div>
@@ -960,7 +1307,10 @@
 
     <section id="page-appearance" class="page">
       <div class="card">
-        <div class="card-hd"><h3>视觉风格主题</h3><span class="sub" id="styleCurTxt">当前：二次元</span></div>
+        <div class="card-hd">
+          <div><h3>视觉风格主题</h3><span class="sub" id="styleCurTxt">当前：二次元</span></div>
+          <button class="btn xs" id="btnAppearanceTheme" type="button">🌙 切换夜琉璃</button>
+        </div>
         <div class="style-grid" id="styleGrid">
           <button class="style-card active" data-style="anime">
             <div class="style-swatch" style="background:linear-gradient(135deg,#2dd4bf,#0d9488,#f0fdfa);"></div>
@@ -1051,7 +1401,15 @@
 
   <script>
     let state = { core_running: false, api_online: false, sysproxy: { enabled: false }, mode: "rule", scene: "daily" };
-    let groups = [], delays = {}, types = {}, activeGroup = "", curPage = "home", curPeriod = "day";
+    let groups = [], delays = {}, types = {}, activeGroup = "", activeRegion = "ALL", curPage = "home", curPeriod = "day";
+    let favNodes = new Set();
+    try {
+      const rawFav = JSON.parse(localStorage.getItem("qz_fav_nodes") || "[]");
+      if (Array.isArray(rawFav)) rawFav.forEach(x => { if (x) favNodes.add(String(x)); });
+    } catch {}
+    let nodeSort = localStorage.getItem("qz_node_sort") === "delay" ? "delay" : "default";
+    let ipMasked = true;
+    let lastProbeData = null;
     let toastTimer = null;
 
     const fmtBytes = (b) => {
@@ -1079,6 +1437,38 @@
       { code: "EU", cls: "reg-eu", re: /德国|法国|荷兰|欧洲|\b(DE|FR|NL|EU)\b|法兰克福/i, stripPrefix: /^(DE|FR|NL|EU)\s+(?=[\u4e00-\u9fa5])/i },
       { code: "AUTO", cls: "reg-auto", re: /^(自动|故障|直连|DIRECT|REJECT|全局)/i, stripPrefix: null },
     ];
+    const REGION_LABELS = {
+      ALL: "全部",
+      HK: "香港",
+      JP: "日本",
+      SG: "新加坡",
+      TW: "台湾",
+      US: "美国",
+      KR: "韩国",
+      UK: "英国",
+      EU: "欧洲",
+      AUTO: "策略/直连",
+      OTHER: "其他",
+    };
+    const REGION_ORDER = ["HK", "JP", "SG", "TW", "US", "KR", "UK", "EU", "AUTO", "OTHER"];
+
+    function getNodeRegionCode(rawName) {
+      const s = String(rawName ?? "").replace(/\uD83C[\uDDE6-\uDDFF]/g, "").replace(/[\uFE0E\uFE0F\u200B-\u200D]/g, "").replace(/\s+/g, " ").trim();
+      if (!s || s === "-") return "OTHER";
+      for (const r of REGION_RULES) {
+        if (r.re.test(s)) return r.code;
+      }
+      return "OTHER";
+    }
+
+    function renderSignalHtml(d, labelOverride = "") {
+      let lv = "";
+      if (d > 0) {
+        lv = d < 160 ? "lv-4" : (d < 280 ? "lv-3" : (d < 450 ? "lv-2" : "lv-1"));
+      }
+      const txt = labelOverride || (d > 0 ? `${d} ms` : (d < 0 ? "超时" : "测速"));
+      return `<span class="sig-bars ${lv}" aria-hidden="true"><i></i><i></i><i></i><i></i></span><span>${esc(txt)}</span>`;
+    }
 
     function formatNodeHtml(rawName) {
       let s = String(rawName ?? "").replace(/\uD83C[\uDDE6-\uDDFF]/g, "").replace(/[\uFE0E\uFE0F\u200B-\u200D]/g, "").replace(/\s+/g, " ").trim();
@@ -1188,11 +1578,14 @@
     }
 
     const STYLE_LABELS = { anime: "二次元", xianxia: "仙侠古风", apocalypse: "末世废土", cyberpunk: "赛博科技", minimal: "极简办公" };
+    const PAGE_LABELS = { home: "总览控制台", nodes: "节点切换", context: "流量上下文", profile: "订阅与规则", appearance: "外观设置" };
     let curStyle = localStorage.getItem("qz_style") || "anime";
+    let curTheme = localStorage.getItem("qz_theme") === "dark" ? "dark" : "light";
     let customBgVer = 0;
     let _lastAppliedBgKey = "";
     let _lastAppliedMascotStyle = "";
     let _styleSaveTimer = null;
+    let _themeSaveTimer = null;
     const _preloadedAssets = [];
 
     function preloadThemeAssets() {
@@ -1224,15 +1617,39 @@
       document.documentElement.style.setProperty("--bg-url", `url('/api/bg?style=${encodeURIComponent(st)}&v=${customBgVer}')`);
     }
 
+    function applyThemeUI(theme, persist = true) {
+      const t = theme === "dark" ? "dark" : "light";
+      curTheme = t;
+      document.documentElement.setAttribute("data-theme", t);
+      localStorage.setItem("qz_theme", t);
+      const ico = document.getElementById("themeBtnIco");
+      const txt = document.getElementById("themeBtnTxt");
+      const appBtn = document.getElementById("btnAppearanceTheme");
+      if (ico) ico.textContent = t === "dark" ? "☀️" : "🌙";
+      if (txt) txt.textContent = t === "dark" ? "明亮" : "夜琉璃";
+      if (appBtn) appBtn.textContent = t === "dark" ? "☀️ 切换日间明亮" : "🌙 切换夜琉璃";
+      const lbl = document.getElementById("styleCurTxt");
+      if (lbl) lbl.textContent = `当前：${STYLE_LABELS[curStyle] || curStyle} · ${t === "dark" ? "夜间暗黑琉璃" : "日间清透琉璃"}`;
+      if (persist) {
+        clearTimeout(_themeSaveTimer);
+        _themeSaveTimer = setTimeout(async () => {
+          try {
+            await api("/api/theme", { method: "POST", body: JSON.stringify({ theme: t }) });
+          } catch {}
+        }, 180);
+        showToast(t === "dark" ? "已切换为「夜间暗黑琉璃」模式" : "已切换为「日间清透琉璃」模式");
+      }
+    }
+
     function applyStyleUI(style) {
       const s = STYLE_LABELS[style] ? style : "anime";
       curStyle = s;
-      document.documentElement.setAttribute("data-theme", "light");
+      document.documentElement.setAttribute("data-theme", curTheme);
       document.documentElement.setAttribute("data-style", s);
       localStorage.setItem("qz_style", s);
       document.querySelectorAll("#styleGrid .style-card").forEach(c => c.classList.toggle("active", c.dataset.style === s));
       const lbl = document.getElementById("styleCurTxt");
-      if (lbl) lbl.textContent = `当前：${STYLE_LABELS[s]}`;
+      if (lbl) lbl.textContent = `当前：${STYLE_LABELS[s]} · ${curTheme === "dark" ? "夜间暗黑琉璃" : "日间清透琉璃"}`;
       const mascotImg = document.querySelector(".hero-mascot img");
       if (mascotImg && _lastAppliedMascotStyle !== s) {
         _lastAppliedMascotStyle = s;
@@ -1241,11 +1658,32 @@
       refreshBgImage(s);
     }
 
+    function updateTopbarStatus() {
+      const dot = document.getElementById("topStatusDot");
+      const txt = document.getElementById("topStatusTxt");
+      if (!dot || !txt) return;
+      const pOn = !!(state.sysproxy && state.sysproxy.enabled);
+      const tunOn = !!state.tun_enabled;
+      const hasConfig = state.config_exists !== false;
+      const connected = !!(state.core_running && (pOn || tunOn));
+      dot.classList.toggle("on", connected);
+      const sp = state.speed || {};
+      const pageTitle = PAGE_LABELS[curPage] || "总览控制台";
+      if (!hasConfig) {
+        txt.textContent = `轻舟 · ${pageTitle} · 待导入订阅`;
+      } else if (connected) {
+        txt.textContent = `轻舟 · ${pageTitle} · 已启航（↓ ${fmtBytes(sp.down || 0)}/s）`;
+      } else {
+        txt.textContent = `轻舟 · ${pageTitle} · 准备就绪`;
+      }
+    }
+
     function go(page, focusSub = false) {
       curPage = page;
       document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
       document.querySelectorAll(".nav-pill[data-page]").forEach(b => b.classList.toggle("active", b.dataset.page === page));
       document.getElementById("page-" + page).classList.add("active");
+      updateTopbarStatus();
       if (page === "nodes") loadProxies();
       if (page === "context") loadTraffic();
       if (page === "profile") {
@@ -1265,9 +1703,40 @@
       showToast(msg);
     }
 
+    if (window.__QZ_FRAMELESS__) {
+      document.body.classList.add("is-frameless");
+    }
+    const setMaxIcon = (isMax) => {
+      const svg = document.getElementById("icoWinMax");
+      if (!svg) return;
+      svg.innerHTML = isMax
+        ? '<path d="M4.2 2.2h5.6v5.6"/><rect x="2.2" y="4.2" width="5.6" height="5.6" rx="1.2"/>'
+        : '<rect x="2" y="2" width="8" height="8" rx="1.5"/>';
+    };
+    const toggleWinMax = async () => {
+      if (!window.__QZ_FRAMELESS__) return;
+      try {
+        const r = await api("/api/window", { method: "POST", body: JSON.stringify({ action: "toggle_max" }) });
+        if (r && r.ok) setMaxIcon(!!r.maximized);
+      } catch {}
+    };
+    const btnWinMin = document.getElementById("btnWinMin");
+    const btnWinMax = document.getElementById("btnWinMax");
+    const btnWinClose = document.getElementById("btnWinClose");
+    const qzDragZone = document.getElementById("qzDragZone");
+    if (btnWinMin) btnWinMin.addEventListener("click", () => api("/api/window", { method: "POST", body: JSON.stringify({ action: "minimize" }) }));
+    if (btnWinMax) btnWinMax.addEventListener("click", toggleWinMax);
+    if (qzDragZone) qzDragZone.addEventListener("dblclick", toggleWinMax);
+    if (btnWinClose) btnWinClose.addEventListener("click", () => api("/api/window", { method: "POST", body: JSON.stringify({ action: "close" }) }));
+
+    const handleThemeToggle = () => applyThemeUI(curTheme === "dark" ? "light" : "dark", true);
+    const btnTopTheme = document.getElementById("btnToggleTheme");
+    const btnAppTheme = document.getElementById("btnAppearanceTheme");
+    if (btnTopTheme) btnTopTheme.addEventListener("click", handleThemeToggle);
+    if (btnAppTheme) btnAppTheme.addEventListener("click", handleThemeToggle);
+
     document.querySelectorAll(".nav-pill[data-page]").forEach(b => b.addEventListener("click", () => go(b.dataset.page)));
-    localStorage.removeItem("qz_theme");
-    document.documentElement.setAttribute("data-theme", "light");
+    applyThemeUI(curTheme, false);
     applyStyleUI(curStyle);
     document.querySelectorAll("#styleGrid .style-card").forEach(btn => btn.addEventListener("click", () => {
       const s = btn.dataset.style || "anime";
@@ -1378,6 +1847,152 @@
       showToast(`已切换为「${{ rule: "规则", global: "全局", direct: "直连" }[b.dataset.mode]}」模式`);
       refreshStatus();
     }));
+    function updateSortBtnUI() {
+      const b = document.getElementById("btnSortDelay");
+      if (!b) return;
+      const on = nodeSort === "delay";
+      b.classList.toggle("primary", on);
+      b.textContent = on ? "⚡ 延迟升序中" : "⚡ 按延迟排序";
+    }
+    updateSortBtnUI();
+
+    let _favSyncTimer = null;
+    function persistFavAndSort() {
+      const arr = Array.from(favNodes);
+      localStorage.setItem("qz_fav_nodes", JSON.stringify(arr));
+      localStorage.setItem("qz_node_sort", nodeSort);
+      clearTimeout(_favSyncTimer);
+      _favSyncTimer = setTimeout(() => {
+        api("/api/settings/fav-nodes", { method: "POST", body: JSON.stringify({ fav_nodes: arr, node_sort: nodeSort }) }).catch(() => {});
+      }, 200);
+    }
+
+    document.getElementById("btnSortDelay").addEventListener("click", () => {
+      nodeSort = nodeSort === "delay" ? "default" : "delay";
+      updateSortBtnUI();
+      persistFavAndSort();
+      renderProxies();
+      showToast(nodeSort === "delay" ? "已按延迟从低到高排序（★收藏置顶）" : "已恢复默认顺序（★收藏置顶）");
+    });
+
+    function maskIpStr(ip) {
+      if (!ip) return "未获取";
+      if (!ipMasked) return ip;
+      if (ip.includes(".")) {
+        const p = ip.split(".");
+        if (p.length === 4) return `${p[0]}.***.***.${p[3]}`;
+      }
+      if (ip.includes(":")) {
+        const p = ip.split(":").filter(Boolean);
+        if (p.length >= 2) return `${p[0]}:***:${p[p.length - 1]}`;
+      }
+      return ip;
+    }
+
+    function renderProbeIpUI() {
+      const badge = document.getElementById("probeIpBadge");
+      const maskBtn = document.getElementById("btnToggleIpMask");
+      const locEl = document.getElementById("probeLocTxt");
+      if (!lastProbeData || !badge) return;
+      const ip = lastProbeData.ip || "";
+      badge.textContent = ip ? maskIpStr(ip) : "获取超时";
+      if (maskBtn) {
+        maskBtn.style.display = ip ? "inline-block" : "none";
+        maskBtn.textContent = ipMasked ? "👁 显示" : "🙈 隐藏";
+      }
+      const viaTxt = lastProbeData.via_proxy ? "代理出口" : "本地直连";
+      const ispPart = lastProbeData.isp ? ` · ${lastProbeData.isp}` : "";
+      if (locEl) locEl.textContent = `${viaTxt} · ${lastProbeData.location || "未知地区"}${ispPart}（${lastProbeData.checked_at || ""}）`;
+    }
+
+    document.getElementById("btnToggleIpMask").addEventListener("click", () => {
+      ipMasked = !ipMasked;
+      renderProbeIpUI();
+    });
+
+    async function runConnectivityProbe() {
+      const btn = document.getElementById("btnProbeConn");
+      if (!btn || btn.disabled) return;
+      btn.disabled = true;
+      btn.textContent = "检测中...";
+      document.getElementById("probeIpBadge").textContent = "探测中...";
+      document.querySelectorAll("#probeSitesGrid .probe-site").forEach(el => {
+        el.className = "probe-site";
+        const msEl = el.querySelector(".ps-ms");
+        if (msEl) msEl.textContent = "测速中";
+      });
+      try {
+        const r = await api("/api/connectivity");
+        if (!r || !r.ok) {
+          showToast((r && r.error) || "连通性检测失败", true);
+          return;
+        }
+        lastProbeData = r;
+        renderProbeIpUI();
+        (r.sites || []).forEach(s => {
+          const box = document.querySelector(`#probeSitesGrid .probe-site[data-probe-site="${s.key}"]`);
+          if (!box) return;
+          const msEl = box.querySelector(".ps-ms");
+          if (s.ok && s.ms > 0) {
+            box.className = "probe-site " + (s.ms < 420 ? "ok" : "warn");
+            if (msEl) msEl.textContent = `${s.ms} ms`;
+          } else {
+            box.className = "probe-site bad";
+            if (msEl) msEl.textContent = "超时";
+          }
+        });
+        const okCnt = (r.sites || []).filter(x => x.ok).length;
+        showToast(`连通性检测完成：${okCnt}/${(r.sites || []).length} 个站点畅通`);
+      } catch {
+        showToast("连通性检测异常，请检查后台服务", true);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = "⚡ 速查连通性";
+      }
+    }
+    document.getElementById("btnProbeConn").addEventListener("click", runConnectivityProbe);
+
+    async function copyTextSafe(txt) {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(txt);
+          return true;
+        }
+      } catch {}
+      const ta = document.createElement("textarea");
+      ta.value = txt;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand("copy"); } catch {}
+      document.body.removeChild(ta);
+      return ok;
+    }
+
+    document.querySelectorAll("button[data-copy-shell]").forEach(btn => btn.addEventListener("click", async () => {
+      const kind = btn.dataset.copyShell;
+      const port = state.proxy_port || 7890;
+      const addr = state.proxy_addr || `127.0.0.1:${port}`;
+      const hp = ["http", addr].join("://");
+      const sp = ["socks5", addr].join("://");
+      let cmd = "", label = "";
+      if (kind === "ps") {
+        cmd = `$env:HTTP_PROXY="${hp}"; $env:HTTPS_PROXY="${hp}"; $env:ALL_PROXY="${sp}"`;
+        label = "PowerShell";
+      } else if (kind === "cmd") {
+        cmd = `set HTTP_PROXY=${hp}&& set HTTPS_PROXY=${hp}`;
+        label = "CMD";
+      } else {
+        cmd = `export http_proxy=${hp} https_proxy=${hp} all_proxy=${sp}`;
+        label = "Bash / Git";
+      }
+      const ok = await copyTextSafe(cmd);
+      if (ok) showToast(`已复制 ${label} 终端代理命令（端口 ${port}）`);
+      else showToast("复制失败，请手动设置端口 " + port, true);
+    }));
+
     document.getElementById("btnDoctor").addEventListener("click", runDoctor);
     document.getElementById("nodeSearch").addEventListener("input", renderProxies);
     document.getElementById("btnTestAll").addEventListener("click", testAllNodes);
@@ -1495,6 +2110,9 @@
       document.getElementById("tileTotal").textContent = fmtBytes((state.total_up || 0) + (state.total_down || 0));
       document.getElementById("tileHosts").textContent = state.host_count || 0;
       document.getElementById("tileRules").textContent = `${state.rule_count_custom || 0} 条`;
+      const tpEl = document.getElementById("termPortTxt");
+      if (tpEl && state.proxy_port) tpEl.textContent = String(state.proxy_port);
+      updateTopbarStatus();
 
       document.querySelectorAll(".scene-card[data-scene]").forEach(c => c.classList.toggle("active", c.dataset.scene === state.scene));
     }
@@ -1558,14 +2176,17 @@
     }
 
     async function loadProxies() {
+      const regBar = document.getElementById("regionFilterBar");
       if (state.config_exists === false) {
         document.getElementById("groupTabs").innerHTML = "";
+        if (regBar) regBar.innerHTML = "";
         document.getElementById("nodesGrid").innerHTML = `<div class="card" style="grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:12px;"><div><div style="font-size:14.5px;font-weight:700;">尚未导入订阅</div><div class="sub" style="margin-top:4px;">导入 Clash / Mihomo 订阅链接后，即可在此查看和切换全部节点。</div></div><button class="btn primary" id="btnNodesGoSub">去导入订阅</button></div>`;
         document.getElementById("btnNodesGoSub").addEventListener("click", () => guideToSubscription());
         return;
       }
       if (!state.api_online) {
         document.getElementById("groupTabs").innerHTML = "";
+        if (regBar) regBar.innerHTML = "";
         document.getElementById("nodesGrid").innerHTML = `<div class="card sub" style="grid-column:1/-1;">连接后这里会显示所有可用节点。</div>`;
         return;
       }
@@ -1574,6 +2195,14 @@
       groups = r.groups || [];
       delays = r.delays || {};
       types = r.types || {};
+      if (Array.isArray(r.fav_nodes) && r.fav_nodes.length && favNodes.size === 0) {
+        r.fav_nodes.forEach(x => { if (x) favNodes.add(String(x)); });
+        localStorage.setItem("qz_fav_nodes", JSON.stringify(Array.from(favNodes)));
+      }
+      if (r.node_sort && (r.node_sort === "delay" || r.node_sort === "default") && !localStorage.getItem("qz_node_sort")) {
+        nodeSort = r.node_sort;
+        updateSortBtnUI();
+      }
       if (!groups.length) return;
       if (!activeGroup || !groups.some(g => g.name === activeGroup)) activeGroup = groups[0].name;
       document.getElementById("heroNode").innerHTML = groups[0].now ? formatNodeHtml(groups[0].now) : "-";
@@ -1582,6 +2211,7 @@
 
     function renderProxies() {
       const tabs = document.getElementById("groupTabs");
+      const regBar = document.getElementById("regionFilterBar");
       const grid = document.getElementById("nodesGrid");
       const kw = (document.getElementById("nodeSearch").value || "").trim().toLowerCase();
       tabs.innerHTML = "";
@@ -1594,27 +2224,104 @@
       });
       const g = groups.find(x => x.name === activeGroup);
       grid.innerHTML = "";
+      if (regBar) regBar.innerHTML = "";
       if (!g) return;
-      g.all.filter(n => !kw || n.toLowerCase().includes(kw)).forEach(name => {
+
+      const regCounts = {};
+      let favInGroup = 0;
+      g.all.forEach(n => {
+        const code = getNodeRegionCode(n);
+        regCounts[code] = (regCounts[code] || 0) + 1;
+        if (favNodes.has(n)) favInGroup += 1;
+      });
+      if (activeRegion === "FAV" && favInGroup === 0) {
+        activeRegion = "ALL";
+      } else if (activeRegion !== "ALL" && activeRegion !== "FAV" && !regCounts[activeRegion]) {
+        activeRegion = "ALL";
+      }
+      if (regBar && g.all.length > 0) {
+        const pills = ["ALL"];
+        if (favInGroup > 0) pills.push("FAV");
+        REGION_ORDER.forEach(code => { if (regCounts[code] > 0) pills.push(code); });
+        pills.forEach(code => {
+          const cnt = code === "ALL" ? g.all.length : (code === "FAV" ? favInGroup : regCounts[code]);
+          const lbl = code === "FAV" ? "★ 收藏" : (REGION_LABELS[code] || code);
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "reg-filter-pill" + (activeRegion === code ? " active" : "");
+          btn.innerHTML = `<span>${esc(lbl)}</span><span class="reg-filter-cnt">${cnt}</span>`;
+          btn.addEventListener("click", () => {
+            activeRegion = code;
+            renderProxies();
+          });
+          regBar.appendChild(btn);
+        });
+      }
+
+      const idxMap = new Map();
+      g.all.forEach((n, idx) => idxMap.set(n, idx));
+      const filtered = g.all.filter(n => {
+        if (activeRegion === "FAV" && !favNodes.has(n)) return false;
+        if (activeRegion !== "ALL" && activeRegion !== "FAV" && getNodeRegionCode(n) !== activeRegion) return false;
+        if (kw && !n.toLowerCase().includes(kw)) return false;
+        return true;
+      });
+      filtered.sort((a, b) => {
+        const fa = favNodes.has(a) ? 1 : 0;
+        const fb = favNodes.has(b) ? 1 : 0;
+        if (fa !== fb) return fb - fa;
+        if (nodeSort === "delay") {
+          const da = delays[a] || 0;
+          const db = delays[b] || 0;
+          const rank = (v) => (v > 0 ? v : (v === 0 ? 999998 : 999999));
+          const ra = rank(da), rb = rank(db);
+          if (ra !== rb) return ra - rb;
+        }
+        return (idxMap.get(a) || 0) - (idxMap.get(b) || 0);
+      });
+
+      if (!filtered.length) {
+        grid.innerHTML = `<div class="card sub" style="grid-column:1/-1;text-align:center;padding:20px;">当前筛选条件下暂无匹配节点</div>`;
+        return;
+      }
+      filtered.forEach(name => {
         const d = delays[name] || 0;
         const selected = name === g.now;
+        const isFav = favNodes.has(name);
         const cls = !d ? "" : (d < 0 ? "ping-bad" : (d < 180 ? "ping-ok" : (d < 450 ? "ping-warn" : "ping-bad")));
         const card = document.createElement("div");
-        card.className = "node" + (selected ? " selected" : "");
+        card.className = "node" + (selected ? " selected" : "") + (isFav ? " is-fav" : "");
         card.innerHTML = `
-          <div class="node-name">${formatNodeHtml(name)}</div>
+          <div class="node-hd">
+            <div class="node-name">${formatNodeHtml(name)}</div>
+            <button type="button" class="node-star ${isFav ? "on" : ""}" title="${isFav ? "取消收藏置顶" : "收藏并置顶该节点"}">${isFav ? "★" : "☆"}</button>
+          </div>
           <div class="node-bot">
             <span>${esc(types[name] || "Proxy")}${selected ? " · 使用中" : ""}</span>
-            <span class="ping ${cls}">${d > 0 ? d + " ms" : (d < 0 ? "超时" : "测速")}</span>
+            <span class="ping ${cls}">${renderSignalHtml(d)}</span>
           </div>`;
         card.addEventListener("click", async () => {
           const r = await api(`/api/proxies/${encodeURIComponent(g.name)}`, { method: "PUT", body: JSON.stringify({ name }) });
           if (r.ok) showToast(`已切换到：${name}`);
           loadProxies();
         });
-        card.querySelector(".ping").addEventListener("click", async (e) => {
+        const starBtn = card.querySelector(".node-star");
+        starBtn.addEventListener("click", (e) => {
           e.stopPropagation();
-          e.target.textContent = "测速中";
+          if (favNodes.has(name)) {
+            favNodes.delete(name);
+            showToast(`已取消收藏：${name}`);
+          } else {
+            favNodes.add(name);
+            showToast(`已收藏并置顶：${name}`);
+          }
+          persistFavAndSort();
+          renderProxies();
+        });
+        const pingEl = card.querySelector(".ping");
+        pingEl.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          pingEl.innerHTML = renderSignalHtml(0, "测速中");
           const r = await api(`/api/delay/${encodeURIComponent(name)}`);
           delays[name] = (r.ok && r.delay > 0) ? r.delay : -1;
           renderProxies();
@@ -1705,28 +2412,100 @@
       const total = (t.total_up || 0) + (t.total_down || 0);
       document.getElementById("ctxTotalTxt").textContent = `累计 ${fmtBytes(total)}（↓ ${fmtBytes(t.total_down)} / ↑ ${fmtBytes(t.total_up)}）`;
 
-      const rt = { "代理": 0, "直连": 0 };
-      (t.routes || []).forEach(x => { if (x.route in rt) rt[x.route] += x.total; });
+      const rt = { "代理": 0, "直连": 0, "拦截": 0 };
+      (t.routes || []).forEach(x => { if (x.route in rt) rt[x.route] += (x.total || 0); });
       const rSum = rt["代理"] + rt["直连"];
+      const rAll = rSum + rt["拦截"];
       document.getElementById("ctxRouteTxt").textContent = rSum > 0 ? `代理 ${Math.round((rt["代理"] / rSum) * 100)}% · 直连 ${Math.round((rt["直连"] / rSum) * 100)}%` : "暂无流量";
+
+      const C = 2 * Math.PI * 33;
+      const proxyArc = document.getElementById("donutProxyArc");
+      const directArc = document.getElementById("donutDirectArc");
+      const mainPctEl = document.getElementById("donutMainPct");
+      const mainLblEl = document.getElementById("donutMainLbl");
+      const legProxyEl = document.getElementById("legProxyVal");
+      const legDirectEl = document.getElementById("legDirectVal");
+      const legRejectRow = document.getElementById("legRejectRow");
+      const legRejectVal = document.getElementById("legRejectVal");
+      if (proxyArc && directArc) {
+        if (rAll > 0) {
+          const pPct = Math.round((rt["代理"] / rAll) * 100);
+          const dPct = Math.round((rt["直连"] / rAll) * 100);
+          const pLen = (rt["代理"] / rAll) * C;
+          const dLen = (rt["直连"] / rAll) * C;
+          proxyArc.setAttribute("stroke-dasharray", `${pLen.toFixed(2)} ${(C + 4).toFixed(2)}`);
+          proxyArc.setAttribute("stroke-dashoffset", "0");
+          directArc.setAttribute("stroke-dasharray", `${dLen.toFixed(2)} ${(C + 4).toFixed(2)}`);
+          directArc.setAttribute("stroke-dashoffset", `${(-pLen).toFixed(2)}`);
+          if (mainPctEl) mainPctEl.textContent = `${pPct}%`;
+          if (mainLblEl) mainLblEl.textContent = "代理占比";
+          if (legProxyEl) legProxyEl.textContent = `${fmtBytes(rt["代理"])} (${pPct}%)`;
+          if (legDirectEl) legDirectEl.textContent = `${fmtBytes(rt["直连"])} (${dPct}%)`;
+        } else {
+          proxyArc.setAttribute("stroke-dasharray", "0 212");
+          directArc.setAttribute("stroke-dasharray", "0 212");
+          if (mainPctEl) mainPctEl.textContent = "0%";
+          if (mainLblEl) mainLblEl.textContent = "暂无流量";
+          if (legProxyEl) legProxyEl.textContent = "0 B";
+          if (legDirectEl) legDirectEl.textContent = "0 B";
+        }
+        if (legRejectRow && legRejectVal) {
+          legRejectRow.style.display = rt["拦截"] > 0 ? "flex" : "none";
+          legRejectVal.textContent = fmtBytes(rt["拦截"]);
+        }
+      }
 
       const bars = t.bars || [];
       const svg = document.getElementById("barChart");
-      const W = 500, H = 165, pT = 12, pB = 22, plotH = H - pT - pB;
-      const maxV = Math.max(...bars.map(b => b.up + b.down), 1024);
+      const chartBox = document.getElementById("barChartBox");
+      const tooltip = document.getElementById("chartTooltip");
+      const W = 500, H = 178, pT = 20, pB = 24, plotH = H - pT - pB;
+      const rawMax = Math.max(...bars.map(b => (b.up || 0) + (b.down || 0)), 0);
+      const maxV = Math.max(rawMax, 1024);
       const step = W / Math.max(bars.length, 1);
-      const bw = Math.max(4, Math.min(18, step * 0.6));
-      let out = `<line x1="0" y1="${pT + plotH}" x2="${W}" y2="${pT + plotH}" stroke="var(--border)"/>`;
+      const bw = Math.max(4.5, Math.min(20, step * 0.62));
+      let out = `<defs><linearGradient id="qzBarGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--accent)" stop-opacity="0.96"/><stop offset="100%" stop-color="var(--accent)" stop-opacity="0.34"/></linearGradient></defs>`;
+      out += `<line x1="0" y1="${pT}" x2="${W}" y2="${pT}" stroke="var(--border)" stroke-dasharray="3 3" opacity="0.6"/>`;
+      out += `<line x1="0" y1="${(pT + plotH / 2).toFixed(1)}" x2="${W}" y2="${(pT + plotH / 2).toFixed(1)}" stroke="var(--border)" stroke-dasharray="3 3" opacity="0.6"/>`;
+      out += `<line x1="0" y1="${pT + plotH}" x2="${W}" y2="${pT + plotH}" stroke="var(--border)"/>`;
+      if (rawMax > 0) {
+        out += `<text x="${W - 4}" y="${pT - 5}" text-anchor="end" fill="var(--muted)" font-size="10">峰值 ${fmtBytes(rawMax)}</text>`;
+      }
       bars.forEach((b, i) => {
-        const v = b.up + b.down;
-        const h = v > 0 ? Math.max(4, (v / maxV) * plotH) : 2;
+        const v = (b.up || 0) + (b.down || 0);
+        const h = v > 0 ? Math.max(5, (v / maxV) * plotH) : 2.5;
         const x = i * step + (step - bw) / 2;
-        out += `<rect x="${x}" y="${pT + plotH - h}" width="${bw}" height="${h}" rx="3" fill="${v > 0 ? "var(--accent)" : "var(--surface)"}"/>`;
+        const y = pT + plotH - h;
+        out += `<rect class="bar-col" data-idx="${i}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="3.5" fill="${v > 0 ? "url(#qzBarGrad)" : "var(--surface)"}" style="transition:opacity .12s;"/>`;
+        out += `<rect class="bar-hit" data-idx="${i}" x="${(i * step).toFixed(1)}" y="${pT - 4}" width="${step.toFixed(1)}" height="${plotH + 8}" fill="transparent" style="cursor:pointer;"/>`;
         if (bars.length <= 10 || i % Math.ceil(bars.length / 8) === 0) {
-          out += `<text x="${x + bw / 2}" y="${H - 5}" text-anchor="middle" fill="var(--muted)" font-size="10">${esc(b.label)}</text>`;
+          out += `<text x="${(x + bw / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="var(--muted)" font-size="10">${esc(b.label)}</text>`;
         }
       });
       svg.innerHTML = out;
+      if (tooltip && chartBox) {
+        svg.querySelectorAll(".bar-hit").forEach(hit => {
+          hit.addEventListener("mouseenter", () => {
+            const idx = Number(hit.dataset.idx || 0);
+            const b = bars[idx];
+            if (!b) return;
+            const v = (b.up || 0) + (b.down || 0);
+            tooltip.innerHTML = `<div style="font-weight:700;margin-bottom:2px;">${esc(b.label)} · 共 ${fmtBytes(v)}</div><div><span style="color:var(--accent);font-weight:700;">↓ ${fmtBytes(b.down || 0)}</span> &nbsp; <span style="color:var(--ok);font-weight:700;">↑ ${fmtBytes(b.up || 0)}</span></div>`;
+            const boxW = chartBox.clientWidth || 360;
+            const pctX = ((idx + 0.5) / Math.max(bars.length, 1)) * boxW;
+            const clampedX = Math.min(Math.max(82, pctX), Math.max(82, boxW - 82));
+            tooltip.style.left = `${clampedX}px`;
+            tooltip.classList.add("show");
+            svg.querySelectorAll(".bar-col").forEach(col => {
+              col.style.opacity = Number(col.dataset.idx) === idx ? "1" : "0.52";
+            });
+          });
+        });
+        svg.onmouseleave = () => {
+          tooltip.classList.remove("show");
+          svg.querySelectorAll(".bar-col").forEach(col => { col.style.opacity = "1"; });
+        };
+      }
 
       const nodes = t.nodes || [];
       const maxN = Math.max(...nodes.map(x => x.total), 1);
@@ -1865,6 +2644,9 @@
       const valP = document.getElementById("petSizeVal");
       if (rngP) rngP.value = String(psz);
       if (valP) valP.textContent = `${psz}px`;
+      if (s.ui_theme && (s.ui_theme === "dark" || s.ui_theme === "light") && s.ui_theme !== curTheme) {
+        applyThemeUI(s.ui_theme, false);
+      }
       if (s.ui_style && STYLE_LABELS[s.ui_style] && s.ui_style !== curStyle) {
         applyStyleUI(s.ui_style);
       }

@@ -30,7 +30,7 @@ except Exception:
 # 轻舟 — 独立极简智能代理客户端后端（零第三方依赖）
 # ==============================================================================
 APP_NAME = "轻舟"
-APP_VERSION = "1.4.11"
+APP_VERSION = "1.4.12"
 VALID_UI_STYLES = ("anime", "xianxia", "apocalypse", "cyberpunk", "minimal")
 REGION_KEYWORDS = {
     "香港": ("香港", "HK", "Hong Kong", "HongKong"),
@@ -1659,13 +1659,65 @@ def download_subscription(sub_url: str) -> dict:
         return {"ok": False, "error": f"订阅下载失败：{e}"}
 
 
+_open_window_lock = threading.Lock()
+_last_window_launch_ts = 0.0
+_WINDOW_LAUNCH_FILE = CONFIG_DIR / "window_launch.ts"
+
+
+def _mark_window_launch() -> None:
+    global _last_window_launch_ts
+    now = time.time()
+    _last_window_launch_ts = now
+    try:
+        _WINDOW_LAUNCH_FILE.parent.mkdir(parents=True, exist_ok=True)
+        _WINDOW_LAUNCH_FILE.write_text(f"{now:.3f}", encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _is_recent_window_launch(cooldown_sec: float = 4.0) -> bool:
+    now = time.time()
+    if now - _last_window_launch_ts < cooldown_sec:
+        return True
+    try:
+        if _WINDOW_LAUNCH_FILE.exists():
+            ts = float(_WINDOW_LAUNCH_FILE.read_text(encoding="utf-8").strip())
+            if 0 <= now - ts < cooldown_sec:
+                return True
+    except Exception:
+        pass
+    return False
+
+
 def _focus_existing_window() -> bool:
     if not _is_windows():
         return False
     try:
+        from ctypes import wintypes
+
         user32 = ctypes.windll.user32
-        matched = []
-        EnumWindowsProc = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        EnumWindowsProc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        # 显式声明 64 位句柄签名，避免 HWND 被截断为 32 位导致查找失败
+        user32.EnumWindows.argtypes = [EnumWindowsProc, wintypes.LPARAM]
+        user32.EnumWindows.restype = wintypes.BOOL
+        user32.IsWindowVisible.argtypes = [wintypes.HWND]
+        user32.IsWindowVisible.restype = wintypes.BOOL
+        user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+        user32.GetWindowTextLengthW.restype = ctypes.c_int
+        user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        user32.GetWindowTextW.restype = ctypes.c_int
+        user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        user32.GetClassNameW.restype = ctypes.c_int
+        user32.IsIconic.argtypes = [wintypes.HWND]
+        user32.IsIconic.restype = wintypes.BOOL
+        user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.ShowWindow.restype = wintypes.BOOL
+        user32.SetForegroundWindow.argtypes = [wintypes.HWND]
+        user32.SetForegroundWindow.restype = wintypes.BOOL
+
+        preferred = []
+        fallback = []
 
         def _enum(hwnd, _lparam):
             if not user32.IsWindowVisible(hwnd):
@@ -1684,11 +1736,16 @@ def _focus_existing_window() -> bool:
                 or title.startswith("轻舟 — ")
                 or title.startswith("轻舟 QingZhou")
             ):
-                matched.append(hwnd)
-                return False
+                cls_buf = ctypes.create_unicode_buffer(64)
+                user32.GetClassNameW(hwnd, cls_buf, 64)
+                if cls_buf.value == "Chrome_WidgetWin_1":
+                    preferred.append(hwnd)
+                    return False
+                fallback.append(hwnd)
             return True
 
         user32.EnumWindows(EnumWindowsProc(_enum), 0)
+        matched = preferred or fallback
         if not matched:
             return False
         hwnd = matched[0]
@@ -1697,8 +1754,11 @@ def _focus_existing_window() -> bool:
         else:
             user32.ShowWindow(hwnd, 5)  # SW_SHOW
         # 绕过 Windows 前台窗口限制，确保窗口真正置顶
-        user32.keybd_event(0x12, 0, 0, 0)
-        user32.keybd_event(0x12, 0, 2, 0)
+        try:
+            user32.keybd_event(0x12, 0, 0, 0)
+            user32.keybd_event(0x12, 0, 2, 0)
+        except Exception:
+            pass
         user32.SetForegroundWindow(hwnd)
         return True
     except Exception:
@@ -1706,8 +1766,20 @@ def _focus_existing_window() -> bool:
 
 
 def open_desktop_window(url: str):
-    if _focus_existing_window():
-        return
+    with _open_window_lock:
+        if _focus_existing_window():
+            return
+        # 防止快速连点或在浏览器启动窗口期间重复拉起第二个轻舟窗口
+        if _is_recent_window_launch(4.5):
+            for _ in range(8):
+                time.sleep(0.25)
+                if _focus_existing_window():
+                    return
+            return
+        _open_desktop_window_unlocked(url)
+
+
+def _open_desktop_window_unlocked(url: str):
     if _is_windows():
         candidates = [
             shutil.which("msedge"),
@@ -1720,6 +1792,7 @@ def open_desktop_window(url: str):
         for exe in candidates:
             if exe and os.path.exists(exe):
                 try:
+                    _mark_window_launch()
                     subprocess.Popen(
                         [exe, f"--app={url}", "--window-size=1120,750"],
                         stdout=subprocess.DEVNULL,
@@ -1729,6 +1802,7 @@ def open_desktop_window(url: str):
                     return
                 except Exception:
                     continue
+    _mark_window_launch()
     webbrowser.open(url)
 
 
@@ -2767,10 +2841,16 @@ def main():
     else:
         # 普通启动：严格单实例检查，已有实例时只唤起窗口并退出，不产生第二个任务栏/托盘图标
         if not _acquire_single_instance_mutex():
-            for _ in range(6):
+            for _ in range(12):
                 if _focus_existing_window():
                     return
                 time.sleep(0.25)
+            if _is_recent_window_launch(6.0):
+                for _ in range(8):
+                    if _focus_existing_window():
+                        return
+                    time.sleep(0.25)
+                return
             running_port = _read_running_web_port()
             open_desktop_window("http://" + f"{WEB_HOST}:{running_port}")
             return

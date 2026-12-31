@@ -82,8 +82,28 @@ def _fmt_speed(bps: float) -> str:
     return f"{b / (1024 * 1024):.1f} MB/s"
 
 
+def _sanitize_display_text(text: str) -> str:
+    """移除 Windows GDI+ 字体无法渲染会变 □□ 豆腐块的国旗与彩色 Emoji，保留中英文与常用符号。"""
+    s = str(text or "")
+    out = []
+    for ch in s:
+        cp = ord(ch)
+        # Regional Indicator Symbols (国旗 emoji 如 🇭🇰 🇯🇵 🇸🇬 🇺🇸 等)
+        if 0x1F1E6 <= cp <= 0x1F1FF:
+            continue
+        # 其他补充平面 Emoji / 图标（GDI+ Microsoft YaHei UI 会显示为方框）
+        if cp >= 0x1F000:
+            continue
+        # Variation Selectors / ZWJ / 零宽空格
+        if cp in (0xFE0E, 0xFE0F, 0x200B, 0x200C, 0x200D):
+            continue
+        out.append(ch)
+    # 合并多余空格
+    return " ".join("".join(out).split()).strip()
+
+
 def _shorten(text: str, max_len: int = 12) -> str:
-    s = str(text or "").strip()
+    s = _sanitize_display_text(text)
     if len(s) <= max_len:
         return s
     return s[: max_len - 1] + "…"
@@ -517,8 +537,9 @@ def start_pet(
             gdiplus.GdipDeletePath(path)
 
             if gp_font.value and gp_strfmt.value:
+                clean_text = _sanitize_display_text(text)
                 rect = RectF(bx + 8.0, by + 2.0, bw - 16.0, bh - 4.0)
-                gdiplus.GdipDrawString(gfx, text, -1, gp_font, ctypes.byref(rect), gp_strfmt, palette_res["brush_txt"])
+                gdiplus.GdipDrawString(gfx, clean_text, -1, gp_font, ctypes.byref(rect), gp_strfmt, palette_res["brush_txt"])
 
         def _render(hwnd):
             if not hwnd:

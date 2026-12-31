@@ -175,7 +175,16 @@ async function loadBgInfo() {
   } catch {}
 }
 
-const STYLE_LABELS = { anime: "二次元", xianxia: "仙侠古风", apocalypse: "末世废土", cyberpunk: "赛博科技", minimal: "极简办公" };
+const STYLE_LABELS = { anime: "二次元", xianxia: "仙侠古风", apocalypse: "末世废土", cyberpunk: "赛博科技", spring: "新春贺岁", minimal: "极简办公" };
+const STYLE_META = {};
+let _themeCategories = [
+  { id: "all", label: "全部" },
+  { id: "classic", label: "经典风格" },
+  { id: "festival", label: "传统节日" },
+  { id: "solar", label: "二十四节气" },
+];
+let _themeList = [];
+let _curThemeCat = "all";
 const PAGE_LABELS = { home: "总览控制台", nodes: "节点切换", context: "流量上下文", profile: "订阅与规则", appearance: "外观设置" };
 let curStyle = (window.__QZ_STYLE__ && STYLE_LABELS[window.__QZ_STYLE__]) ? window.__QZ_STYLE__ : (localStorage.getItem("qz_style") || "anime");
 let curTheme = (window.__QZ_THEME__ === "dark" || (!window.__QZ_THEME__ && localStorage.getItem("qz_theme") === "dark")) ? "dark" : "light";
@@ -184,50 +193,119 @@ let _lastAppliedBgKey = window.__QZ_STYLE__ ? (curStyle === "minimal" ? "minimal
 let _lastAppliedMascotStyle = window.__QZ_STYLE__ ? curStyle : "";
 let _styleSaveTimer = null;
 let _themeSaveTimer = null;
-const _preloadedAssets = [];
+let _styleSwitchSeq = 0;
+let _activeBgSlot = 0;
+let _snapClearTimer = null;
+const _decodedAssets = new Map();
+const _MAX_DECODED_ASSETS = 8;
+
+function ensureImageDecoded(url, timeoutMs = 260) {
+  if (!url) return Promise.resolve();
+  const cached = _decodedAssets.get(url);
+  if (cached && cached.ready) {
+    _decodedAssets.delete(url);
+    _decodedAssets.set(url, cached);
+    return Promise.resolve();
+  }
+  let p = cached && cached.promise;
+  if (!p) {
+    if (_decodedAssets.size >= _MAX_DECODED_ASSETS) {
+      const oldestKey = _decodedAssets.keys().next().value;
+      if (oldestKey) _decodedAssets.delete(oldestKey);
+    }
+    const img = new Image();
+    img.decoding = "async";
+    img.src = url;
+    const entry = { img, ready: false, promise: null };
+    p = (typeof img.decode === "function"
+      ? img.decode().catch(() => {})
+      : new Promise(res => {
+          if (img.complete) return res();
+          img.onload = img.onerror = () => res();
+        })
+    ).then(() => { entry.ready = true; });
+    entry.promise = p;
+    _decodedAssets.set(url, entry);
+  }
+  if (!timeoutMs || timeoutMs <= 0) return p;
+  return Promise.race([p, new Promise(res => setTimeout(res, timeoutMs))]);
+}
 
 function preloadThemeAssets() {
-  for (const st of ["anime", "xianxia", "apocalypse", "cyberpunk"]) {
-    const bg = new Image();
-    bg.decoding = "async";
-    bg.src = `/api/bg?style=${st}&v=${customBgVer}`;
-    const av = new Image();
-    av.decoding = "async";
-    av.src = `/api/mascot?style=${st}`;
-    _preloadedAssets.push(bg, av);
+  // 按需懒加载：启动时仅预解码当前激活主题，悬停其他主题卡片时再提前预解码，支持 50+ 节气/节日主题不占内存
+  if (curStyle && curStyle !== "minimal") {
+    ensureImageDecoded(`/api/bg?style=${encodeURIComponent(curStyle)}&v=${customBgVer}`, 0);
+    ensureImageDecoded(`/api/mascot?style=${encodeURIComponent(curStyle)}`, 0);
   }
 }
-setTimeout(preloadThemeAssets, 1200);
+setTimeout(preloadThemeAssets, 400);
 
-function refreshBgImage(styleOverride = null, forceBust = false) {
-  if (forceBust) customBgVer += 1;
+function runZeroJankSwap(applyFn) {
+  const root = document.documentElement;
+  clearTimeout(_snapClearTimer);
+  root.classList.add("qz-theme-snap");
+  try {
+    applyFn();
+  } finally {
+    _snapClearTimer = setTimeout(() => {
+      requestAnimationFrame(() => root.classList.remove("qz-theme-snap"));
+    }, 32);
+  }
+}
+
+function refreshBgImage(styleOverride = null, forceBust = false, animated = true) {
+  if (forceBust) {
+    customBgVer += 1;
+    _decodedAssets.clear();
+  }
   const st = styleOverride || curStyle || "anime";
   if (st === "minimal") {
-    if (_lastAppliedBgKey !== "minimal") {
-      _lastAppliedBgKey = "minimal";
-      document.documentElement.style.setProperty("--bg-url", "none");
-    }
+    _lastAppliedBgKey = "minimal";
     return;
   }
   const key = `${st}:${customBgVer}`;
   if (!forceBust && _lastAppliedBgKey === key) return;
   _lastAppliedBgKey = key;
-  document.documentElement.style.setProperty("--bg-url", `url('/api/bg?style=${encodeURIComponent(st)}&v=${customBgVer}')`);
+  const url = `/api/bg?style=${encodeURIComponent(st)}&v=${customBgVer}`;
+  const bgA = document.getElementById("qzBgA");
+  const bgB = document.getElementById("qzBgB");
+  if (!bgA || !bgB) {
+    document.documentElement.style.setProperty("--bg-url", `url('${url}')`);
+    return;
+  }
+  if (!animated) {
+    const activeEl = _activeBgSlot === 0 ? bgA : bgB;
+    activeEl.style.backgroundImage = `url('${url}')`;
+    activeEl.classList.add("is-active");
+    (_activeBgSlot === 0 ? bgB : bgA).classList.remove("is-active");
+    return;
+  }
+  const nextSlot = _activeBgSlot === 0 ? 1 : 0;
+  const prevEl = _activeBgSlot === 0 ? bgA : bgB;
+  const nextEl = nextSlot === 0 ? bgA : bgB;
+  nextEl.style.backgroundImage = `url('${url}')`;
+  _activeBgSlot = nextSlot;
+  requestAnimationFrame(() => {
+    nextEl.classList.add("is-active");
+    prevEl.classList.remove("is-active");
+  });
 }
 
 function applyThemeUI(theme, persist = true) {
   const t = theme === "dark" ? "dark" : "light";
   curTheme = t;
-  document.documentElement.setAttribute("data-theme", t);
   localStorage.setItem("qz_theme", t);
-  const ico = document.getElementById("themeBtnIco");
-  const txt = document.getElementById("themeBtnTxt");
-  const appBtn = document.getElementById("btnAppearanceTheme");
-  if (ico) ico.textContent = t === "dark" ? "☀️" : "🌙";
-  if (txt) txt.textContent = t === "dark" ? "明亮" : "夜琉璃";
-  if (appBtn) appBtn.textContent = t === "dark" ? "☀️ 切换日间明亮" : "🌙 切换夜琉璃";
-  const lbl = document.getElementById("styleCurTxt");
-  if (lbl) lbl.textContent = `当前：${STYLE_LABELS[curStyle] || curStyle} · ${t === "dark" ? "夜间暗黑琉璃" : "日间清透琉璃"}`;
+  runZeroJankSwap(() => {
+    document.documentElement.setAttribute("data-theme", t);
+    const ico = document.getElementById("themeBtnIco");
+    const txt = document.getElementById("themeBtnTxt");
+    const appBtn = document.getElementById("btnAppearanceTheme");
+    if (ico) ico.textContent = t === "dark" ? "☀️" : "🌙";
+    if (txt) txt.textContent = t === "dark" ? "明亮" : "夜琉璃";
+    if (appBtn) appBtn.textContent = t === "dark" ? "☀️ 切换日间明亮" : "🌙 切换夜琉璃";
+    const lbl = document.getElementById("styleCurTxt");
+    if (lbl) lbl.textContent = `当前：${STYLE_LABELS[curStyle] || curStyle} · ${t === "dark" ? "夜间暗黑琉璃" : "日间清透琉璃"}`;
+  });
   if (persist) {
     clearTimeout(_themeSaveTimer);
     _themeSaveTimer = setTimeout(async () => {
@@ -239,21 +317,30 @@ function applyThemeUI(theme, persist = true) {
   }
 }
 
-function applyStyleUI(style) {
+async function applyStyleUI(style, animated = false) {
   const s = STYLE_LABELS[style] ? style : "anime";
+  const seq = ++_styleSwitchSeq;
   curStyle = s;
-  document.documentElement.setAttribute("data-theme", curTheme);
-  document.documentElement.setAttribute("data-style", s);
   localStorage.setItem("qz_style", s);
   document.querySelectorAll("#styleGrid .style-card").forEach(c => c.classList.toggle("active", c.dataset.style === s));
-  const lbl = document.getElementById("styleCurTxt");
-  if (lbl) lbl.textContent = `当前：${STYLE_LABELS[s]} · ${curTheme === "dark" ? "夜间暗黑琉璃" : "日间清透琉璃"}`;
-  const mascotImg = document.querySelector(".hero-mascot img");
-  if (mascotImg && _lastAppliedMascotStyle !== s) {
-    _lastAppliedMascotStyle = s;
-    mascotImg.src = `/api/mascot?style=${encodeURIComponent(s)}`;
+  if (animated && s !== "minimal") {
+    const bgUrl = `/api/bg?style=${encodeURIComponent(s)}&v=${customBgVer}`;
+    const avUrl = `/api/mascot?style=${encodeURIComponent(s)}`;
+    await Promise.all([ensureImageDecoded(bgUrl, 260), ensureImageDecoded(avUrl, 160)]);
+    if (seq !== _styleSwitchSeq) return;
   }
-  refreshBgImage(s);
+  runZeroJankSwap(() => {
+    document.documentElement.setAttribute("data-theme", curTheme);
+    document.documentElement.setAttribute("data-style", s);
+    const lbl = document.getElementById("styleCurTxt");
+    if (lbl) lbl.textContent = `当前：${STYLE_LABELS[s]} · ${curTheme === "dark" ? "夜间暗黑琉璃" : "日间清透琉璃"}`;
+    const mascotImg = document.querySelector(".hero-mascot img");
+    if (mascotImg && _lastAppliedMascotStyle !== s) {
+      _lastAppliedMascotStyle = s;
+      mascotImg.src = `/api/mascot?style=${encodeURIComponent(s)}`;
+    }
+    refreshBgImage(s, false, animated);
+  });
 }
 
 function updateTopbarStatus() {
@@ -339,7 +426,7 @@ applyStyleUI(curStyle);
 document.querySelectorAll("#styleGrid .style-card").forEach(btn => btn.addEventListener("click", () => {
   const s = btn.dataset.style || "anime";
   if (s === curStyle) return;
-  applyStyleUI(s);
+  applyStyleUI(s, true);
   clearTimeout(_styleSaveTimer);
   _styleSaveTimer = setTimeout(async () => {
     const r = await api("/api/style", { method: "POST", body: JSON.stringify({ style: s }) });
@@ -728,24 +815,14 @@ document.getElementById("btnToggleTun").addEventListener("click", async () => {
   try {
     const next = !state.tun_enabled;
     if (next && state.config_exists === false) return guideToSubscription("请先导入订阅链接后再开启虚拟网卡");
-    showToast(next ? "正在开启虚拟网卡..." : "正在关闭虚拟网卡...");
+    showToast(next ? "正在无缝开启虚拟网卡（首次可能需要授权）..." : "正在关闭虚拟网卡...");
     const r = await api("/api/tun", { method: "POST", body: JSON.stringify({ enable: next }) });
     if (!r.ok) {
-      if (r.need_admin) {
-        const ok = confirm("开启虚拟网卡 (TUN) 需要管理员权限，轻舟将以管理员身份重启并自动开启 TUN。\n\n日常上网直接开启左侧「系统代理」即可，无需管理员权限。\n\n是否现在提权重启？");
-        if (!ok) return showToast("已取消，继续使用当前模式");
-        showToast("请在弹出的系统窗口中点击「是」授予管理员权限...");
-        const ra = await api("/api/relaunch-admin", { method: "POST", body: JSON.stringify({ enable_tun: true }) });
-        if (ra && ra.ok) {
-          showToast("已授权，正在以管理员身份重启轻舟...");
-          setTimeout(() => window.close(), 800);
-          return;
-        }
-        return showToast((ra && ra.error) || "未授予管理员权限，当前连接保持不变", true);
-      }
-      return showToast(r.error || "开启失败", true);
+      showToast(r.error || (next ? "开启虚拟网卡失败" : "关闭虚拟网卡失败"), !r.cancelled);
+      await refreshStatus();
+      return;
     }
-    showToast(next ? (r.tun_enabled === false ? "正在重启内核并开启虚拟网卡..." : "虚拟网卡 (TUN) 已开启") : "虚拟网卡已关闭");
+    showToast(next ? "虚拟网卡 (TUN) 已无缝开启" : "虚拟网卡已关闭");
     await refreshStatus();
   } finally {
     btn.disabled = false;
@@ -776,7 +853,7 @@ async function refreshStatus() {
   const bTun = document.getElementById("btnToggleTun");
   bTun.textContent = tunOn ? "已开启" : "已关闭";
   bTun.className = "btn" + (tunOn ? " primary" : "");
-  document.getElementById("tunDesc").textContent = "全局接管所有软件、游戏与命令行（开启需管理员权限，日常用系统代理即可）";
+  document.getElementById("tunDesc").textContent = "全局接管所有软件、游戏与命令行（内核独立提权，无需重启轻舟）";
   document.getElementById("heroMode").textContent = { rule: "规则", global: "全局", direct: "直连" }[state.mode] || state.mode;
   document.querySelectorAll("button[data-mode]").forEach(b => b.classList.toggle("primary", b.dataset.mode === state.mode));
   document.getElementById("heroUp").textContent = fmtUp(state.uptime_sec);
@@ -792,6 +869,27 @@ async function refreshStatus() {
   updateSparkline(sp.down || 0, sp.up || 0, connected);
   document.getElementById("tileTotal").textContent = fmtBytes((state.total_up || 0) + (state.total_down || 0));
   document.getElementById("tileHosts").textContent = state.host_count || 0;
+  const briefToday = document.getElementById("briefToday");
+  const briefNote = document.getElementById("briefNote");
+  if (briefToday) briefToday.textContent = fmtBytes(state.today_bytes || 0);
+  if (briefNote) {
+    const curNodeTxt = document.getElementById("heroNode")?.textContent || "-";
+    const dMs = Number(state.node_delay || 0);
+    if (!connected) {
+      briefNote.textContent = "轻舟待命中，点击右侧一键启航";
+    } else if (state.last_heal && (Date.now() / 1000 - state.last_heal.ts) < 300) {
+      briefNote.textContent = `刚刚已自动自愈切至 ${state.last_heal.to}（${state.last_heal.delay} ms）`;
+    } else {
+      const dTxt = dMs > 0 ? `（${dMs} ms）` : (dMs < 0 ? "（波动检测中）" : "");
+      briefNote.textContent = `当前航线：${curNodeTxt}${dTxt}`;
+    }
+  }
+  const bHeal = document.getElementById("btnToggleAutoHeal");
+  if (bHeal) {
+    const on = state.auto_heal !== false;
+    bHeal.textContent = on ? "🛡️ 自动自愈：开" : "🛡️ 自动自愈：关";
+    bHeal.className = "btn xs" + (on ? " primary" : "");
+  }
   document.getElementById("tileRules").textContent = `${state.rule_count_custom || 0} 条`;
   const tpEl = document.getElementById("termPortTxt");
   if (tpEl && state.proxy_port) tpEl.textContent = String(state.proxy_port);
@@ -1875,8 +1973,403 @@ async function loadLogs() {
   document.getElementById("logsBox").textContent = r.logs || "暂无日志。";
 }
 
+// ---------------- 创意功能：流媒体 & AI 解锁体检 ----------------
+const btnUnlockCheck = document.getElementById("btnUnlockCheck");
+if (btnUnlockCheck) {
+  btnUnlockCheck.addEventListener("click", async () => {
+    if (btnUnlockCheck.disabled) return;
+    btnUnlockCheck.disabled = true;
+    const oldTxt = btnUnlockCheck.textContent;
+    btnUnlockCheck.textContent = "↻ 体检中...";
+    const metaEl = document.getElementById("unlockMetaTxt");
+    if (metaEl) metaEl.textContent = "（正在并发实测 6 大平台解锁状态，约 2–5 秒...）";
+    try {
+      const r = await api("/api/unlock-check", { method: "POST", body: "{}" });
+      if (!r || !r.ok) {
+        showToast((r && r.error) || "解锁体检失败", true);
+        if (metaEl) metaEl.textContent = `（${(r && r.error) || "检测失败"}）`;
+        return;
+      }
+      const grid = document.getElementById("unlockGrid");
+      if (grid && Array.isArray(r.items)) {
+        grid.innerHTML = r.items.map(it => {
+          const stCls = it.status === "ok" ? "ok" : (it.status === "partial" ? "partial" : "fail");
+          const icon = it.status === "ok" ? "✓" : (it.status === "partial" ? "◐" : "✕");
+          const msStr = it.ms > 0 ? ` · ${it.ms}ms` : "";
+          return `<div class="unlock-badge ${stCls}" title="${escapeHtml(it.name)}：${escapeHtml(it.label)}${msStr}"><span class="ub-name">${escapeHtml(it.name)}</span><span class="ub-st">${icon} ${escapeHtml(it.label)}</span></div>`;
+        }).join("");
+      }
+      const okCnt = (r.items || []).filter(i => i.status === "ok").length;
+      const locTag = r.exit_loc ? ` · 出口 ${r.exit_loc}` : "";
+      if (metaEl) metaEl.textContent = `（节点：${r.node || "当前线路"}${locTag} · ${okCnt}/${(r.items || []).length} 项解锁）`;
+      showToast(`解锁体检完成：${okCnt}/${(r.items || []).length} 项可用`);
+    } catch {
+      showToast("解锁体检请求异常", true);
+    } finally {
+      btnUnlockCheck.disabled = false;
+      btnUnlockCheck.textContent = oldTxt;
+    }
+  });
+}
+
+// ---------------- 创意功能：智能异常自动切节点开关 ----------------
+const btnToggleAutoHeal = document.getElementById("btnToggleAutoHeal");
+if (btnToggleAutoHeal) {
+  btnToggleAutoHeal.addEventListener("click", async () => {
+    if (btnToggleAutoHeal.disabled) return;
+    btnToggleAutoHeal.disabled = true;
+    try {
+      const next = !(state.auto_heal !== false);
+      const r = await api("/api/settings/auto-heal", { method: "POST", body: JSON.stringify({ enable: next }) });
+      if (!r || !r.ok) return showToast("设置失败", true);
+      state.auto_heal = !!r.auto_heal;
+      btnToggleAutoHeal.textContent = state.auto_heal ? "🛡️ 自动自愈：开" : "🛡️ 自动自愈：关";
+      btnToggleAutoHeal.className = "btn xs" + (state.auto_heal ? " primary" : "");
+      showToast(state.auto_heal ? "已开启后台异常自动切节点自愈" : "已关闭后台自动切节点");
+    } finally {
+      btnToggleAutoHeal.disabled = false;
+    }
+  });
+}
+
+// ---------------- 创意功能：主题联动极简氛围粒子 ----------------
+let _fxEnabled = localStorage.getItem("qz_fx_enabled") !== "0";
+function _syncFxBtn() {
+  document.body.classList.toggle("fx-off", !_fxEnabled);
+  const b = document.getElementById("btnToggleFx");
+  if (b) {
+    b.textContent = _fxEnabled ? "✨ 氛围粒子：开" : "✨ 氛围粒子：关";
+    b.className = "btn xs" + (_fxEnabled ? " primary" : "");
+  }
+}
+const btnToggleFx = document.getElementById("btnToggleFx");
+if (btnToggleFx) {
+  btnToggleFx.addEventListener("click", () => {
+    _fxEnabled = !_fxEnabled;
+    localStorage.setItem("qz_fx_enabled", _fxEnabled ? "1" : "0");
+    _syncFxBtn();
+    showToast(_fxEnabled ? "已开启主题氛围粒子特效" : "已关闭主题氛围粒子特效");
+  });
+}
+_syncFxBtn();
+
+function initAmbientFx() {
+  const cvs = document.getElementById("qzFxCanvas");
+  if (!cvs) return;
+  const ctx = cvs.getContext("2d");
+  if (!ctx) return;
+  let w = 0, h = 0, dpr = 1;
+  const COUNT = 20;
+  const parts = [];
+  const resize = () => {
+    dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    w = window.innerWidth;
+    h = window.innerHeight;
+    cvs.width = Math.max(1, Math.floor(w * dpr));
+    cvs.height = Math.max(1, Math.floor(h * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  };
+  resize();
+  window.addEventListener("resize", resize, { passive: true });
+
+  const spawn = (randY = false) => ({
+    x: Math.random() * (w || 1100),
+    y: randY ? Math.random() * (h || 760) : -16,
+    sz: 3 + Math.random() * 5.5,
+    sp: 0.45 + Math.random() * 0.95,
+    sway: Math.random() * Math.PI * 2,
+    rot: Math.random() * Math.PI * 2,
+    vrot: (Math.random() - 0.5) * 0.035,
+    alpha: 0.28 + Math.random() * 0.45,
+  });
+  for (let i = 0; i < COUNT; i++) parts.push(spawn(true));
+
+  const DEFAULT_PARTICLE_BY_STYLE = {
+    anime: "sakura",
+    xianxia: "spirit",
+    apocalypse: "ember",
+    cyberpunk: "cyber",
+    spring: "festive",
+    minimal: "none",
+  };
+  const DEFAULT_COLORS = {
+    sakura: () => (curTheme === "dark" ? ["#fda4af", "#f9a8d4"] : ["#fb7185", "#f472b6"]),
+    spirit: () => ["#34d399", "#f5c542", "#6ee7b7"],
+    ember: () => ["#fb923c", "#fbbf24"],
+    cyber: () => ["#22d3ee", "#c084fc"],
+    festive: () => ["#ef4444", "#f59e0b", "#fde047"],
+    snow: () => (curTheme === "dark" ? ["#e0f2fe", "#ffffff"] : ["#bae6fd", "#ffffff"]),
+    leaf: () => ["#ea580c", "#d97706", "#f59e0b"],
+    rain: () => (curTheme === "dark" ? ["#7dd3fc", "#93c5fd"] : ["#38bdf8", "#60a5fa"]),
+  };
+
+  let lastDraw = 0;
+  const tick = (ts) => {
+    requestAnimationFrame(tick);
+    const stName = curStyle || "anime";
+    const meta = STYLE_META[stName] || {};
+    const pType = String(meta.particle || DEFAULT_PARTICLE_BY_STYLE[stName] || "sakura").toLowerCase();
+    if (document.hidden || !_fxEnabled || pType === "none") {
+      if (lastDraw !== -1) {
+        ctx.clearRect(0, 0, w, h);
+        lastDraw = -1;
+      }
+      return;
+    }
+    if (ts - lastDraw < 33) return; // 锁定 30fps，极低 CPU/GPU 占用
+    lastDraw = ts;
+    ctx.clearRect(0, 0, w, h);
+    const customColors = Array.isArray(meta.particle_colors) && meta.particle_colors.length ? meta.particle_colors : null;
+    const palette = customColors || (DEFAULT_COLORS[pType] ? DEFAULT_COLORS[pType]() : ["#fb7185"]);
+
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      p.sway += 0.028;
+      p.rot += p.vrot;
+      if (pType === "spirit" || pType === "ember" || pType === "festive") {
+        p.y -= p.sp * (pType === "festive" ? 0.65 : 0.72);
+        p.x += Math.sin(p.sway) * (pType === "festive" ? 0.55 : 0.45);
+        if (p.y < -18) { p.y = h + 14; p.x = Math.random() * w; }
+      } else if (pType === "cyber") {
+        p.y += p.sp * 2.1;
+        if (p.y > h + 24) { p.y = -24; p.x = Math.random() * w; }
+      } else if (pType === "rain") {
+        p.y += p.sp * 2.8;
+        p.x -= p.sp * 0.45;
+        if (p.y > h + 24 || p.x < -24) { p.y = -24; p.x = Math.random() * (w + 120); }
+      } else if (pType === "snow") {
+        p.y += p.sp * 0.58;
+        p.x += Math.sin(p.sway * 0.8) * 0.52;
+        if (p.y > h + 18) { p.y = -14; p.x = Math.random() * w; }
+      } else {
+        // sakura / leaf / default gentle fall
+        p.y += p.sp * (pType === "leaf" ? 0.95 : 0.85);
+        p.x += Math.sin(p.sway) * 0.65 + (pType === "leaf" ? 0.35 : 0.22);
+        if (p.y > h + 18 || p.x > w + 24) { p.y = -14; p.x = Math.random() * w; }
+      }
+
+      ctx.save();
+      ctx.globalAlpha = p.alpha;
+      ctx.translate(p.x, p.y);
+      ctx.fillStyle = palette[i % palette.length];
+      if (pType === "cyber") {
+        ctx.fillRect(-0.8, -p.sz * 1.6, 1.6, p.sz * 3.2);
+      } else if (pType === "rain") {
+        ctx.rotate(0.16);
+        ctx.fillRect(-0.6, -p.sz * 1.8, 1.2, p.sz * 3.6);
+      } else if (pType === "snow") {
+        ctx.beginPath();
+        ctx.arc(0, 0, p.sz * 0.45, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (pType === "ember") {
+        ctx.beginPath();
+        ctx.arc(0, 0, p.sz * 0.38, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (pType === "spirit") {
+        ctx.rotate(p.rot);
+        ctx.beginPath();
+        if (i % 3 === 0) ctx.ellipse(0, 0, p.sz * 1.1, p.sz * 0.32, 0, 0, Math.PI * 2);
+        else ctx.arc(0, 0, p.sz * 0.42, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (pType === "festive") {
+        ctx.rotate(p.rot);
+        ctx.beginPath();
+        if (i % 3 === 0) ctx.ellipse(0, 0, p.sz * 0.9, p.sz * 0.52, 0, 0, Math.PI * 2);
+        else ctx.arc(0, 0, p.sz * 0.46, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (pType === "leaf") {
+        ctx.rotate(p.rot);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.sz * 1.05, p.sz * 0.44, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        // sakura
+        ctx.rotate(p.rot);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.sz * 0.85, p.sz * 0.46, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  };
+  requestAnimationFrame(tick);
+}
+initAmbientFx();
+
+// ---------------- 可扩展主题清单引擎（分类 Tab + 悬停预解码 + 节气自动换装） ----------------
+let _autoSeasonTheme = false;
+
+function _syncAutoSeasonBtn() {
+  const b = document.getElementById("btnAutoSeasonTheme");
+  if (!b) return;
+  b.textContent = _autoSeasonTheme ? "🗓️ 节气自动换装：开" : "🗓️ 节气自动换装：关";
+  b.className = "btn xs" + (_autoSeasonTheme ? " primary" : "");
+}
+
+function _injectDynamicThemeVars(themes) {
+  let css = "";
+  for (const t of (themes || [])) {
+    if (!t || !t.id) continue;
+    const id = String(t.id).replace(/[^a-z0-9_-]/gi, "");
+    if (t.vars_light && typeof t.vars_light === "object") {
+      const decls = Object.entries(t.vars_light).map(([k, v]) => `${k}:${v};`).join("");
+      if (decls) css += `[data-theme="light"][data-style="${id}"]{${decls}}`;
+    }
+    if (t.vars_dark && typeof t.vars_dark === "object") {
+      const decls = Object.entries(t.vars_dark).map(([k, v]) => `${k}:${v};`).join("");
+      if (decls) css += `[data-theme="dark"][data-style="${id}"]{${decls}}`;
+    }
+  }
+  let el = document.getElementById("qz-dyn-theme");
+  if (!css) {
+    if (el) el.remove();
+    return;
+  }
+  if (!el) {
+    el = document.createElement("style");
+    el.id = "qz-dyn-theme";
+    document.head.appendChild(el);
+  }
+  el.textContent = css;
+}
+
+function renderThemeBrowser() {
+  const tabsEl = document.getElementById("themeTabs");
+  const gridEl = document.getElementById("styleGrid");
+  if (!tabsEl || !gridEl || !_themeList.length) return;
+
+  const counts = { all: _themeList.length };
+  for (const t of _themeList) {
+    const c = t.category || "classic";
+    counts[c] = (counts[c] || 0) + 1;
+  }
+
+  tabsEl.innerHTML = _themeCategories.map(cat => {
+    const cnt = counts[cat.id] || 0;
+    const active = _curThemeCat === cat.id ? " active" : "";
+    return `<button type="button" class="theme-tab${active}" data-theme-cat="${escapeHtml(cat.id)}">${escapeHtml(cat.label)} (${cnt})</button>`;
+  }).join("");
+
+  tabsEl.querySelectorAll(".theme-tab").forEach(btn => {
+    btn.addEventListener("click", () => {
+      _curThemeCat = btn.dataset.themeCat || "all";
+      renderThemeBrowser();
+    });
+  });
+
+  const filtered = _curThemeCat === "all"
+    ? _themeList
+    : _themeList.filter(t => (t.category || "classic") === _curThemeCat);
+
+  if (!filtered.length) {
+    gridEl.innerHTML = `<div class="theme-empty">该分类暂未收录主题。后续只需将壁纸与立绘放入 <code>ui/themes/</code> 并添加到 <code>themes.json</code> 即可自动显示。</div>`;
+    return;
+  }
+
+  gridEl.innerHTML = filtered.map(t => {
+    const active = t.id === curStyle ? " active" : "";
+    const sw = t.swatch || "linear-gradient(135deg,#2dd4bf,#0d9488)";
+    return `<button class="style-card${active}" data-style="${escapeHtml(t.id)}">` +
+      `<div class="style-swatch" style="background:${escapeHtml(sw)};"></div>` +
+      `<strong>${escapeHtml(t.name || t.id)}</strong>` +
+      `<span>${escapeHtml(t.subtitle || "")}</span>` +
+      `</button>`;
+  }).join("");
+
+  gridEl.querySelectorAll(".style-card").forEach(btn => {
+    const s = btn.dataset.style || "anime";
+    // 鼠标悬停卡片时提前离屏预解码目标壁纸，点击瞬间 0ms 丝滑淡入
+    btn.addEventListener("mouseenter", () => {
+      if (s !== "minimal" && s !== curStyle) {
+        ensureImageDecoded(`/api/bg?style=${encodeURIComponent(s)}&v=${customBgVer}`, 0);
+        ensureImageDecoded(`/api/mascot?style=${encodeURIComponent(s)}`, 0);
+      }
+    }, { passive: true });
+    btn.addEventListener("click", () => {
+      if (s === curStyle) return;
+      applyStyleUI(s, true);
+      clearTimeout(_styleSaveTimer);
+      _styleSaveTimer = setTimeout(async () => {
+        const r = await api("/api/style", { method: "POST", body: JSON.stringify({ style: s }) });
+        if (!r || !r.ok) return showToast("风格保存失败", true);
+        showToast(`已切换为「${STYLE_LABELS[s] || s}」风格`);
+      }, 220);
+    });
+  });
+}
+
+async function loadThemeManifest(forceBust = false) {
+  try {
+    if (forceBust) {
+      _decodedAssets.clear();
+      customBgVer = Date.now();
+    }
+    const r = await api(forceBust ? `/api/themes?t=${Date.now()}` : "/api/themes");
+    if (!r || !r.ok || !Array.isArray(r.themes)) return 0;
+    if (Array.isArray(r.categories) && r.categories.length) _themeCategories = r.categories;
+    _themeList = r.themes;
+    _autoSeasonTheme = !!r.auto_season_theme;
+    for (const t of _themeList) {
+      if (t && t.id) {
+        STYLE_LABELS[t.id] = t.name || t.id;
+        STYLE_META[t.id] = t;
+      }
+    }
+    _injectDynamicThemeVars(_themeList);
+    _syncAutoSeasonBtn();
+    renderThemeBrowser();
+    if (forceBust && curStyle) {
+      applyStyleUI(curStyle, false);
+    }
+    return _themeList.length;
+  } catch {
+    return 0;
+  }
+}
+
+const btnReloadThemes = document.getElementById("btnReloadThemes");
+if (btnReloadThemes) {
+  btnReloadThemes.addEventListener("click", async () => {
+    if (btnReloadThemes.disabled) return;
+    btnReloadThemes.disabled = true;
+    const oldTxt = btnReloadThemes.textContent;
+    btnReloadThemes.textContent = "🔄 刷新中...";
+    try {
+      const n = await loadThemeManifest(true);
+      if (n > 0) showToast(`已热重载主题清单，共 ${n} 套主题`);
+      else showToast("刷新主题清单失败", true);
+    } finally {
+      btnReloadThemes.textContent = oldTxt;
+      btnReloadThemes.disabled = false;
+    }
+  });
+}
+
+const btnAutoSeasonTheme = document.getElementById("btnAutoSeasonTheme");
+if (btnAutoSeasonTheme) {
+  btnAutoSeasonTheme.addEventListener("click", async () => {
+    if (btnAutoSeasonTheme.disabled) return;
+    btnAutoSeasonTheme.disabled = true;
+    try {
+      const next = !_autoSeasonTheme;
+      const r = await api("/api/settings/auto-season-theme", { method: "POST", body: JSON.stringify({ enable: next }) });
+      if (!r || !r.ok) return showToast("设置失败", true);
+      _autoSeasonTheme = !!r.auto_season_theme;
+      _syncAutoSeasonBtn();
+      if (_autoSeasonTheme && r.applied_style && r.applied_style !== curStyle) {
+        applyStyleUI(r.applied_style, true);
+        showToast(`已开启节气/节日自动换装，当前匹配「${STYLE_LABELS[r.applied_style] || r.applied_style}」`);
+      } else {
+        showToast(_autoSeasonTheme ? "已开启节气 / 节日自动换装" : "已关闭节气 / 节日自动换装");
+      }
+    } finally {
+      btnAutoSeasonTheme.disabled = false;
+    }
+  });
+}
+
 (async () => {
-  await refreshStatus();
+  await Promise.all([refreshStatus(), loadThemeManifest()]);
   await loadProxies();
   refreshMem();
   setInterval(() => { if (!document.hidden) refreshStatus(); }, 2500);

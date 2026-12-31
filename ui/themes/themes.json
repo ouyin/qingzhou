@@ -1,0 +1,120 @@
+{
+  "categories": [
+    { "id": "all", "label": "全部" },
+    { "id": "classic", "label": "经典风格" },
+    { "id": "festival", "label": "传统节日" },
+    { "id": "solar", "label": "二十四节气" }
+  ],
+  "themes": [
+    {
+      "id": "anime",
+      "name": "二次元",
+      "subtitle": "清透青玉 · 招牌看板娘",
+      "category": "classic",
+      "swatch": "linear-gradient(135deg,#2dd4bf,#0d9488,#f0fdfa)",
+      "has_bg": true,
+      "particle": "sakura",
+      "particle_colors": ["#fb7185", "#fda4af"]
+    },
+    {
+      "id": "xianxia",
+      "name": "仙侠古风",
+      "subtitle": "云海仙子 · 鎏金宣纸",
+      "category": "classic",
+      "swatch": "linear-gradient(135deg,#d9a441,#2d7d63,#f6f1e4)",
+      "has_bg": true,
+      "particle": "spirit",
+      "particle_colors": ["#34d399", "#f5c542"]
+    },
+    {
+      "id": "apocalypse",
+      "name": "末世废土",
+      "subtitle": "荒原少女 · 暖阳琥珀",
+      "category": "classic",
+      "swatch": "linear-gradient(135deg,#f97316,#d97706,#fef3c7)",
+      "has_bg": true,
+      "particle": "ember",
+      "particle_colors": ["#fb923c", "#fbbf24"]
+    },
+    {
+      "id": "cyberpunk",
+      "name": "赛博科技",
+      "subtitle": "未来都市 · 冰蓝光效",
+      "category": "classic",
+      "swatch": "linear-gradient(135deg,#06b6d4,#8b5cf6,#e0f2fe)",
+      "has_bg": true,
+      "particle": "cyber",
+      "particle_colors": ["#22d3ee", "#c084fc"]
+    },
+    {
+      "id": "minimal",
+      "name": "极简办公",
+      "subtitle": "纯净明亮 · 专注无干扰",
+      "category": "classic",
+      "swatch": "linear-gradient(135deg,#e2e8f0,#cbd5e1,#f8fafc)",
+      "has_bg": false,
+      "particle": "none"
+    },
+    {
+      "id": "spring",
+      "name": "🏮 新春贺岁",
+      "subtitle": "朱砂鎏金 · 灯火年味",
+      "category": "festival",
+      "swatch": "linear-gradient(135deg,#dc2626,#f59e0b,#fef2f2)",
+      "has_bg": true,
+      "particle": "festive",
+      "particle_colors": ["#ef4444", "#f59e0b", "#fde047"],
+      "date_range": ["12-28", "02-18"],
+      "greeting": [
+        "新春安康呀~ 轻舟陪你辞旧迎新，新岁一路顺风！",
+        "岁末年初福气到~ 轻舟已就位，祝你新年顺遂平安！"
+      ],
+      "vars_light": {
+        "--accent": "#d92b2b",
+        "--accent-2": "#f59e0b",
+        "--accent-soft": "rgba(217,43,43,.12)",
+        "--text": "#3f1414",
+        "--sub": "#7c3b36"
+      },
+      "vars_dark": {
+        "--accent": "#f87171",
+        "--accent-2": "#fbbf24",
+        "--accent-soft": "rgba(248,113,113,.16)",
+        "--text": "#fff1f2",
+        "--sub": "#fda4af"
+      },
+      "pet_palette_light": ["#F7FFF8F3", "#7F1D1D", "#F0DC2626", "#EF4444", "#F59E0B"],
+      "pet_palette_dark": ["#F22E1215", "#FFE4E6", "#F0F59E0B", "#FB7185", "#FCD34D"],
+      "pet_quotes": {
+        "conn": [
+          "新春航线红红火火，万事顺遂~",
+          "瑞气满帆，新年冲浪一路畅通！",
+          "恭贺新禧，轻舟为您守岁护航~",
+          "灯火万家，航路畅行无阻~"
+        ],
+        "sleep": [
+          "守岁小憩中 zZz，点我启航迎福~",
+          "灯笼暖暖的，双击叫醒我一起过年~",
+          "年糕吃饱打盹中，右键随时出发~"
+        ],
+        "pat": [
+          "红包拿来~ 唔，摸摸头也算拜年啦！",
+          "新年摸头好运加倍，福气满满~",
+          "灯笼穗子被你揉乱啦，祝你平安喜乐~"
+        ],
+        "dizzy": [
+          "哎呀别戳啦，糖葫芦都要掉地上了！",
+          "戳得灯笼直转圈，新年要温柔一点嘛~"
+        ],
+        "roam_start": [
+          "提着小灯笼去屏幕那边拜个年~",
+          "放完烟花出去逛逛庙会啦~"
+        ],
+        "roam_end": [
+          "逛完灯会回来啦，给你带了福气~",
+          "烟花真好看，继续陪你守岁护航~"
+        ]
+      }
+    }
+  ]
+}

@@ -10,6 +10,7 @@ import time
 import urllib.parse
 import urllib.request
 import webbrowser
+from datetime import datetime
 
 try:
     import pet as desktop_pet
@@ -793,17 +794,24 @@ def _pet_get_state() -> dict:
         up = st.live_state.get("up", 0)
         scene = st.live_state.get("scene", "daily")
         cur_node = st.live_state.get("current_node", "")
+        node_delay = int(st.live_state.get("node_delay") or 0)
+        pet_event = str(st.live_state.get("pet_event") or "")
+        pet_event_ts = float(st.live_state.get("pet_event_ts") or 0.0)
     prefs = st.load_prefs()
     return {
         "connected": bool(cs.is_core_running() or cs.is_api_online()),
         "down": down,
         "up": up,
         "node": cur_node or prefs.get("pinned_node", ""),
+        "delay": node_delay,
         "scene": scene,
         "style": prefs.get("ui_style", "anime"),
         "theme": prefs.get("ui_theme", "light"),
         "size": int(prefs.get("pet_size", 184)),
+        "capsule": bool(prefs.get("pet_capsule", True)),
         "alert": sr._get_pet_quota_alert(),
+        "pet_event": pet_event,
+        "pet_event_ts": pet_event_ts,
     }
 
 
@@ -855,6 +863,8 @@ def _start_desktop_pet(url: str = ""):
         save_pos_cb=_pet_save_pos,
         pet_dir=st.RES_DIR / "ui" / "pet",
         on_size_cb=set_pet_size,
+        user_pet_dir=st.USER_PET_DIR,
+        themes_manifest_files=(st.THEMES_MANIFEST_FILE, st.USER_THEMES_DIR / "themes.json"),
     )
 
 
@@ -892,12 +902,33 @@ def set_pet_size(size) -> dict:
 
 def set_ui_style(style: str) -> dict:
     s = str(style or "anime").strip().lower()
-    if s not in st.VALID_UI_STYLES:
+    if s not in st.get_valid_ui_styles():
         s = "anime"
     prefs = st.load_prefs()
     prefs["ui_style"] = s
     st.save_prefs(prefs)
     return {"ok": True, "ui_style": s}
+
+
+def set_auto_season_theme(enable: bool) -> dict:
+    prefs = st.load_prefs()
+    prefs["auto_season_theme"] = bool(enable)
+    applied = ""
+    if enable:
+        md = datetime.now().strftime("%m-%d")
+        matched = st.match_seasonal_theme_id(md)
+        if matched:
+            prefs["ui_style"] = matched
+            applied = matched
+    st.save_prefs(prefs)
+    return {"ok": True, "auto_season_theme": bool(enable), "applied_style": applied}
+
+
+def set_pet_capsule(enable: bool) -> dict:
+    prefs = st.load_prefs()
+    prefs["pet_capsule"] = bool(enable)
+    st.save_prefs(prefs)
+    return {"ok": True, "pet_capsule": bool(enable)}
 
 
 def set_ui_theme(theme: str) -> dict:

@@ -8,6 +8,11 @@
   <link rel="stylesheet" href="/ui/styles.css" />
 </head>
 <body>
+  <div id="qzBgStage" class="qz-bg-stage" aria-hidden="true">
+    <div class="qz-bg-layer is-active" id="qzBgA"></div>
+    <div class="qz-bg-layer" id="qzBgB"></div>
+  </div>
+  <canvas id="qzFxCanvas" class="qz-fx-canvas" aria-hidden="true"></canvas>
   <div class="app-shell">
     <aside class="sidebar">
       <div class="sidebar-top">
@@ -90,6 +95,11 @@
             <span>模式：<strong id="heroMode">规则</strong></span>
             <span>运行时长：<strong id="heroUp">-</strong></span>
           </div>
+          <div id="dailyBriefBar" class="daily-brief">
+            <span>⛵ 今日已护航 <strong id="briefToday">0 B</strong></span>
+            <span>·</span>
+            <span id="briefNote">点击右侧即可一键启航</span>
+          </div>
         </div>
         <div class="hero-mascot" id="heroMascot" title="点我互动一下~">
           <div id="mascotTip" class="mascot-tip">轻舟待命中~</div>
@@ -149,6 +159,20 @@
             <div class="probe-site" data-probe-site="chatgpt"><span class="ps-name"><i class="ps-dot"></i>ChatGPT</span><span class="ps-ms">--</span></div>
             <div class="probe-site" data-probe-site="youtube"><span class="ps-name"><i class="ps-dot"></i>YouTube</span><span class="ps-ms">--</span></div>
           </div>
+          <div class="unlock-wrap">
+            <div class="unlock-hd">
+              <span class="sub">🎬 <strong>流媒体 & AI 解锁体检</strong><span id="unlockMetaTxt">（一键实测 ChatGPT / Claude / Gemini / Netflix / YouTube / Disney+）</span></span>
+              <button id="btnUnlockCheck" class="btn xs primary" type="button">🔍 一键解锁体检</button>
+            </div>
+            <div class="unlock-grid" id="unlockGrid">
+              <div class="unlock-badge"><span class="ub-name">ChatGPT</span><span class="ub-st">待检测</span></div>
+              <div class="unlock-badge"><span class="ub-name">Claude</span><span class="ub-st">待检测</span></div>
+              <div class="unlock-badge"><span class="ub-name">Gemini</span><span class="ub-st">待检测</span></div>
+              <div class="unlock-badge"><span class="ub-name">Netflix</span><span class="ub-st">待检测</span></div>
+              <div class="unlock-badge"><span class="ub-name">YouTube</span><span class="ub-st">待检测</span></div>
+              <div class="unlock-badge"><span class="ub-name">Disney+</span><span class="ub-st">待检测</span></div>
+            </div>
+          </div>
           <div class="term-bar">
             <span class="sub">📋 <strong>命令行终端代理</strong>（端口 <code id="termPortTxt">7890</code>，一键复制粘贴到终端即可生效）</span>
             <div class="row" style="gap:6px;">
@@ -178,6 +202,10 @@
             <div class="sc-title"><span>💼 AI / 办公专线</span><span class="sub">SG / JP</span></div>
             <div class="sc-desc">自动实测新加坡/日本节点并锁定最快稳定线路，适合查资料与办公。</div>
           </button>
+          <button class="scene-card" data-scene="game">
+            <div class="sc-title"><span>🎮 低延迟游戏</span><span class="sub">最快 + TUN</span></div>
+            <div class="sc-desc">自动实测港日台新最低延迟节点，并无缝开启 TUN 虚拟网卡，直连游戏与命令行。</div>
+          </button>
           <button class="scene-card" data-scene="saver">
             <div class="sc-title"><span>🍃 极简省流</span><span class="sub">全部直连</span></div>
             <div class="sc-desc">所有流量直接走本地宽带，不消耗任何代理套餐流量。</div>
@@ -189,10 +217,11 @@
         <div class="card-hd">
           <div>
             <h3>一键体检与自愈</h3>
-            <span class="sub">自动检测残留进程、GeoIP 异常、断网代理残留与节点连通性（保持 IP 锁定不自动跳转）</span>
+            <span class="sub">自动检测残留进程、GeoIP 异常、断网代理残留与节点连通性；开启自动自愈后，节点异常将静默切至同地区最快备用节点</span>
           </div>
           <div class="row">
             <span id="docScore" class="sub" style="font-weight:700;"></span>
+            <button class="btn xs primary" id="btnToggleAutoHeal" type="button" title="后台每 45 秒静默探活，节点连续超时自动切换同地区最快备用节点">🛡️ 自动自愈：开</button>
             <button class="btn primary" id="btnDoctor">开始体检修复</button>
           </div>
         </div>
@@ -437,8 +466,14 @@
       <div class="card">
         <div class="card-hd">
           <div><h3>视觉风格主题</h3><span class="sub" id="styleCurTxt">当前：二次元</span></div>
-          <button class="btn xs" id="btnAppearanceTheme" type="button">🌙 切换夜琉璃</button>
+          <div class="row" style="gap:6px;flex-wrap:wrap;">
+            <button class="btn xs" id="btnReloadThemes" type="button" title="重新扫描内置与外部 config/themes/ 主题清单（无需重启）">🔄 刷新清单</button>
+            <button class="btn xs" id="btnAutoSeasonTheme" type="button" title="开启后在传统节日或二十四节气当天自动切换对应主题">🗓️ 节气自动换装：关</button>
+            <button class="btn xs primary" id="btnToggleFx" type="button" title="开启或关闭主题联动微光粒子氛围特效">✨ 氛围粒子：开</button>
+            <button class="btn xs" id="btnAppearanceTheme" type="button">🌙 切换夜琉璃</button>
+          </div>
         </div>
+        <div class="theme-tabs" id="themeTabs"></div>
         <div class="style-grid" id="styleGrid">
           <button class="style-card active" data-style="anime">
             <div class="style-swatch" style="background:linear-gradient(135deg,#2dd4bf,#0d9488,#f0fdfa);"></div>
@@ -459,6 +494,11 @@
             <div class="style-swatch" style="background:linear-gradient(135deg,#06b6d4,#8b5cf6,#e0f2fe);"></div>
             <strong>赛博科技</strong>
             <span>未来都市 · 冰蓝光效</span>
+          </button>
+          <button class="style-card" data-style="spring">
+            <div class="style-swatch" style="background:linear-gradient(135deg,#dc2626,#f59e0b,#fef2f2);"></div>
+            <strong>🏮 新春贺岁</strong>
+            <span>朱砂鎏金 · 灯火年味</span>
           </button>
           <button class="style-card" data-style="minimal">
             <div class="style-swatch" style="background:linear-gradient(135deg,#e2e8f0,#cbd5e1,#f8fafc);"></div>

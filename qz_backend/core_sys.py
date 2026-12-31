@@ -170,14 +170,214 @@ def _check_tun_active() -> bool:
         return False
 
 
+def _is_pid_alive(pid: int) -> bool:
+    if not pid or pid <= 0:
+        return False
+    if not st._is_windows():
+        try:
+            os.kill(pid, 0)
+            return True
+        except Exception:
+            return False
+    try:
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        h = ctypes.windll.kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not h:
+            return False
+        try:
+            code = ctypes.c_ulong(0)
+            ok = ctypes.windll.kernel32.GetExitCodeProcess(h, ctypes.byref(code))
+            return bool(ok and code.value == STILL_ACTIVE)
+        finally:
+            ctypes.windll.kernel32.CloseHandle(h)
+    except Exception:
+        return False
+
+
+def run_tun_core_helper(spec_path: str) -> None:
+    """独立提权内核守护进程：无界面、仅托管管理员权限 mihomo.exe，随主程序退出或停止信号自动清理。"""
+    sp = Path(spec_path) if spec_path else st.CORE_HELPER_SPEC_FILE
+    if not sp.exists():
+        return
+    try:
+        spec = json.loads(sp.read_text(encoding="utf-8", errors="replace"))
+    except Exception:
+        return
+    finally:
+        try:
+            sp.unlink()
+        except Exception:
+            pass
+
+    parent_pid = int(spec.get("parent_pid") or 0)
+    core_exe = st.CORE_EXE if st.CORE_EXE.exists() else Path(str(spec.get("core_exe") or ""))
+    if not core_exe.exists() or core_exe.name.lower() != "mihomo.exe":
+        return
+    config_dir = Path(str(spec.get("config_dir") or st.CONFIG_DIR))
+    config_file = Path(str(spec.get("config_file") or st.CONFIG_FILE))
+    log_file = Path(str(spec.get("log_file") or st.LOG_FILE))
+    pid_file = Path(str(spec.get("pid_file") or st.PID_FILE))
+    stop_file = Path(str(spec.get("stop_file") or st.CORE_STOP_FILE))
+    ext_ctl = str(spec.get("ext_ctl") or f"{st.MIHOMO_HOST}:{st.MIHOMO_PORT}")
+    secret = str(spec.get("secret") or "")
+
+    try:
+        if stop_file.exists():
+            stop_file.unlink()
+    except Exception:
+        pass
+
+    config_dir.mkdir(parents=True, exist_ok=True)
+    log_fh = None
+    proc = None
+    try:
+        log_fh = open(log_file, "w", encoding="utf-8", errors="replace")
+        creationflags = subprocess.CREATE_NO_WINDOW if st._is_windows() else 0
+        cmd = [
+            str(core_exe),
+            "-d",
+            str(config_dir),
+            "-f",
+            str(config_file),
+            "-ext-ctl",
+            ext_ctl,
+        ]
+        if secret:
+            cmd.extend(["-secret", secret])
+        proc = subprocess.Popen(
+            cmd,
+            stdout=log_fh,
+            stderr=subprocess.STDOUT,
+            creationflags=creationflags,
+        )
+        try:
+            pid_file.write_text(str(proc.pid), encoding="utf-8")
+        except Exception:
+            pass
+
+        while True:
+            if proc.poll() is not None:
+                break
+            if stop_file.exists():
+                break
+            if parent_pid > 0 and not _is_pid_alive(parent_pid):
+                break
+            time.sleep(0.25)
+    except Exception:
+        pass
+    finally:
+        # 退出前优先通过 API 关闭虚拟网卡，确保 Wintun 适配器干净卸载
+        try:
+            headers = {"Content-Type": "application/json"}
+            if secret:
+                headers["Authorization"] = f"Bearer {secret}"
+            req = urllib.request.Request(
+                f"http://{ext_ctl}/configs",
+                data=json.dumps({"tun": {"enable": False}}).encode("utf-8"),
+                headers=headers,
+                method="PATCH",
+            )
+            with st.DIRECT_OPENER.open(req, timeout=1.5):
+                pass
+            time.sleep(0.15)
+        except Exception:
+            pass
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=3)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        if log_fh is not None:
+            try:
+                log_fh.close()
+            except Exception:
+                pass
+        for f in (pid_file, stop_file):
+            try:
+                if f.exists():
+                    f.unlink()
+            except Exception:
+                pass
+
+
+def _start_elevated_core_helper() -> dict:
+    """不重启轻舟主程序，仅以管理员权限独立拉起 mihomo 内核守护进程。"""
+    if not st._is_windows():
+        return {"ok": False, "error": "仅支持 Windows"}
+    if not st.CORE_EXE.exists():
+        return {"ok": False, "error": f"未找到内核文件：{st.CORE_EXE}"}
+    if not st.CONFIG_FILE.exists():
+        return {"ok": False, "error": "尚未导入订阅"}
+
+    stop_core()
+    kill_stale_mihomo()
+    cleanup_bad_geoip()
+    if not st._is_port_free(st.MIHOMO_HOST, st.MIHOMO_PORT):
+        st.MIHOMO_PORT = st._find_free_port(st.MIHOMO_HOST, st.MIHOMO_PORT + 1)
+        st.MIHOMO_API = "http://" + f"{st.MIHOMO_HOST}:{st.MIHOMO_PORT}"
+
+    try:
+        st.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        if st.CORE_STOP_FILE.exists():
+            st.CORE_STOP_FILE.unlink()
+        spec = {
+            "parent_pid": os.getpid(),
+            "core_exe": str(st.CORE_EXE),
+            "config_dir": str(st.CONFIG_DIR),
+            "config_file": str(st.CONFIG_FILE),
+            "log_file": str(st.LOG_FILE),
+            "pid_file": str(st.PID_FILE),
+            "stop_file": str(st.CORE_STOP_FILE),
+            "ext_ctl": f"{st.MIHOMO_HOST}:{st.MIHOMO_PORT}",
+            "secret": st.MIHOMO_SECRET,
+        }
+        st.CORE_HELPER_SPEC_FILE.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
+    except Exception as e:
+        return {"ok": False, "error": f"准备提权内核参数失败：{e}"}
+
+    exe, base_args = _launch_target()
+    spec_arg = f'--tun-core-helper "{st.CORE_HELPER_SPEC_FILE}"'
+    helper_args = f"{base_args} {spec_arg}".strip() if base_args else spec_arg
+
+    try:
+        ctypes.windll.user32.AllowSetForegroundWindow(0xFFFFFFFF)
+    except Exception:
+        pass
+
+    rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", exe, helper_args, str(st.BASE_DIR), 0)
+    if rc <= 32:
+        try:
+            if st.CORE_HELPER_SPEC_FILE.exists():
+                st.CORE_HELPER_SPEC_FILE.unlink()
+        except Exception:
+            pass
+        return {"ok": False, "cancelled": True, "error": "已取消管理员授权，已自动恢复原连接"}
+
+    for _ in range(48):
+        try:
+            cfg = mihomo_request("GET", "/configs", timeout=1.0)
+            st._update_proxy_port_from_cfg(cfg)
+            st.core_elevated = True
+            st.core_start_ts = time.time()
+            return {"ok": True, "elevated": True}
+        except Exception:
+            pass
+        time.sleep(0.25)
+
+    return {"ok": False, "error": "提权内核启动超时，请检查运行日志或安全软件拦截"}
+
+
 def set_tun(enable: bool) -> dict:
     if not st.tun_lock.acquire(blocking=False):
         return {"ok": False, "error": "虚拟网卡正在切换中，请稍候"}
     try:
         if not is_api_online():
             return {"ok": False, "error": "请先点击「立即连接」启动内核"}
-        if enable and not is_admin():
-            return {"ok": False, "need_admin": True, "error": "开启虚拟网卡需要管理员权限"}
         if enable:
             payload = {
                 "tun": {
@@ -190,25 +390,66 @@ def set_tun(enable: bool) -> dict:
             }
         else:
             payload = {"tun": {"enable": False}}
-        mihomo_request("PATCH", "/configs", payload, timeout=5)
-        time.sleep(0.5)
-        active = _check_tun_active()
 
-        # 如果内核仍是旧的无权限进程（会导致 Access is denied），自动用当前管理员权限重启内核后再试一次
+        # 记住当前模式与局域网设置，若需内核无缝提权切换则自动无感还原
+        prev_mode = None
+        prev_lan = None
+        if enable:
+            try:
+                cur_cfg = mihomo_request("GET", "/configs", timeout=2.0)
+                prev_mode = cur_cfg.get("mode")
+                prev_lan = cur_cfg.get("allow-lan")
+            except Exception:
+                pass
+
+        # 1) 优先直接热切换：若主程序或当前内核已有管理员权限，0.5 秒内无缝完成，零弹窗零断连
+        try:
+            mihomo_request("PATCH", "/configs", payload, timeout=5)
+            time.sleep(0.45)
+            active = _check_tun_active()
+        except Exception:
+            active = False
+
+        # 2) 开启 TUN 但当前内核无管理员权限：绝不重启轻舟主程序，仅无缝替换内核为提权内核
         if enable and not active:
             from .subs_rules import enforce_pinned_hk_node
 
-            stop_core()
-            kill_stale_mihomo()
-            r = start_core()
+            if is_admin():
+                stop_core()
+                kill_stale_mihomo()
+                r = start_core()
+            else:
+                r = _start_elevated_core_helper()
+                if not r.get("ok"):
+                    # 用户取消授权或提权失败时，立刻恢复普通内核，避免断网
+                    restore = start_core()
+                    if restore.get("ok"):
+                        enforce_pinned_hk_node(force_hk=False)
+                        restore_patch = {}
+                        if prev_mode in ("rule", "global", "direct"):
+                            restore_patch["mode"] = prev_mode
+                        if isinstance(prev_lan, bool):
+                            restore_patch["allow-lan"] = prev_lan
+                        if restore_patch:
+                            try:
+                                mihomo_request("PATCH", "/configs", restore_patch, timeout=3)
+                            except Exception:
+                                pass
+                    return r
+
             if r.get("ok"):
                 enforce_pinned_hk_node(force_hk=False)
-                mihomo_request("PATCH", "/configs", payload, timeout=5)
-                time.sleep(0.6)
+                patch_after = dict(payload)
+                if prev_mode in ("rule", "global", "direct"):
+                    patch_after["mode"] = prev_mode
+                if isinstance(prev_lan, bool):
+                    patch_after["allow-lan"] = prev_lan
+                mihomo_request("PATCH", "/configs", patch_after, timeout=5)
+                time.sleep(0.55)
                 active = _check_tun_active()
 
         if enable and not active:
-            return {"ok": False, "need_admin": True, "error": "虚拟网卡启动失败，需要管理员权限"}
+            return {"ok": False, "error": "虚拟网卡启动失败，请检查系统安全软件或查看运行日志"}
 
         with st.stats_lock:
             st.live_state["tun_enabled"] = bool(active)
@@ -532,7 +773,14 @@ def is_api_online() -> bool:
 
 def is_core_running() -> bool:
     with st.core_lock:
-        return st.core_proc is not None and st.core_proc.poll() is None
+        if st.core_proc is not None and st.core_proc.poll() is None:
+            return True
+        elevated = bool(st.core_elevated)
+    if elevated:
+        if is_api_online():
+            return True
+        st.core_elevated = False
+    return False
 
 
 def read_logs(max_lines: int = 120) -> str:
@@ -630,8 +878,9 @@ def _sanitize_non_admin_tun_config() -> None:
 
 def start_core() -> dict:
     with st.core_lock:
-        if st.core_proc is not None and st.core_proc.poll() is None and is_api_online():
+        if ((st.core_proc is not None and st.core_proc.poll() is None) or st.core_elevated) and is_api_online():
             return {"ok": True, "message": "内核已在运行"}
+        st.core_elevated = False
         if not st.CORE_EXE.exists():
             return {"ok": False, "error": f"未找到内核文件：{st.CORE_EXE}"}
         if not st.CONFIG_FILE.exists():
@@ -639,6 +888,11 @@ def start_core() -> dict:
         _sanitize_non_admin_tun_config()
         kill_stale_mihomo()
         cleanup_bad_geoip()
+        try:
+            if st.CORE_STOP_FILE.exists():
+                st.CORE_STOP_FILE.unlink()
+        except Exception:
+            pass
         if not st._is_port_free(st.MIHOMO_HOST, st.MIHOMO_PORT):
             st.MIHOMO_PORT = st._find_free_port(st.MIHOMO_HOST, st.MIHOMO_PORT + 1)
             st.MIHOMO_API = "http://" + f"{st.MIHOMO_HOST}:{st.MIHOMO_PORT}"
@@ -691,9 +945,20 @@ def stop_core() -> dict:
     try:
         if is_api_online():
             mihomo_request("PATCH", "/configs", {"tun": {"enable": False}}, timeout=1.5)
-            time.sleep(0.25)
+            time.sleep(0.2)
     except Exception:
         pass
+    was_elevated = bool(st.core_elevated)
+    if was_elevated or (st.core_proc is None and is_api_online()):
+        try:
+            st.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            st.CORE_STOP_FILE.write_text("stop", encoding="utf-8")
+            for _ in range(16):
+                if not is_api_online():
+                    break
+                time.sleep(0.25)
+        except Exception:
+            pass
     with st.core_lock:
         if st.core_proc is not None and st.core_proc.poll() is None:
             try:
@@ -702,9 +967,11 @@ def stop_core() -> dict:
             except subprocess.TimeoutExpired:
                 st.core_proc.kill()
         st.core_proc = None
+        st.core_elevated = False
         st.core_start_ts = None
         with st.stats_lock:
             st.live_state["current_node"] = ""
+            st.live_state["tun_enabled"] = False
         if st.core_log_handle:
             try:
                 st.core_log_handle.close()
@@ -714,6 +981,11 @@ def stop_core() -> dict:
         _clear_core_pid()
     try:
         kill_stale_mihomo()
+    except Exception:
+        pass
+    try:
+        if st.CORE_STOP_FILE.exists():
+            st.CORE_STOP_FILE.unlink()
     except Exception:
         pass
     try:

@@ -300,7 +300,7 @@ def apply_custom_rules_to_yaml() -> dict:
                 patch_payload["allow-lan"] = prev_lan
             if prev_mode in ("rule", "global", "direct"):
                 patch_payload["mode"] = prev_mode
-            if prev_tun and cs.is_admin():
+            if prev_tun:
                 patch_payload["tun"] = {
                     "enable": True,
                     "stack": "mixed",
@@ -550,6 +550,35 @@ def apply_scene(scene: str) -> dict:
             else:
                 chosen = candidates[0] if candidates else None
             desc = f"已切至「AI / 办公专线」：已锁定低波动节点 {chosen or ''}"
+        elif scene == "game":
+            cs.mihomo_request("PATCH", "/configs", {"mode": "rule"}, timeout=3)
+            preferred = [c for c in candidates if any(k in c for k in ("香港", "HK", "日本", "JP", "台湾", "TW", "新加坡", "SG"))]
+            test_pool = (preferred[:8] if preferred else candidates[:8])
+            best_d = 99999
+            for n in test_pool:
+                try:
+                    r = cs.mihomo_request(
+                        "GET",
+                        f"/proxies/{urllib.parse.quote(n, safe='')}/delay?timeout=2000&url={urllib.parse.quote(st.DELAY_TEST_URL, safe='')}",
+                        timeout=2.8,
+                    )
+                    d = int(r.get("delay") or 0)
+                    if 0 < d < best_d:
+                        best_d = d
+                        chosen = n
+                except Exception:
+                    pass
+            if not chosen and test_pool:
+                chosen = test_pool[0]
+            if chosen:
+                cs.mihomo_request("PUT", f"/proxies/{urllib.parse.quote(gname, safe='')}", {"name": chosen}, timeout=3)
+            tun_note = ""
+            if not cs._check_tun_active():
+                tr = cs.set_tun(True)
+                tun_note = " + TUN 虚拟网卡已无缝开启" if tr.get("ok") else "（TUN 未开启，可手动点击开启）"
+            else:
+                tun_note = " + TUN 已就绪"
+            desc = f"已切至「低延迟游戏」：{chosen or ''}{f' ({best_d}ms)' if best_d < 99999 else ''}{tun_note}"
         elif scene == "saver":
             cs.mihomo_request("PATCH", "/configs", {"mode": "direct"}, timeout=3)
             desc = "已切至「极简省流」：全部直连不消耗代理流量"
@@ -1326,3 +1355,247 @@ def _traffic_collector_loop():
             st.last_save_ts = now
             with st.stats_lock:
                 st._save_traffic_stats()
+
+
+# ---------------- 创意功能：流媒体 / AI 解锁体检 ----------------
+def probe_unlock_status() -> dict:
+    """并发检测当前代理节点对主流 AI 与流媒体平台的解锁与可达情况。"""
+    if not cs.is_api_online():
+        return {"ok": False, "error": "请先点击「立即连接」启动内核"}
+
+    proxy_addr = st.get_proxy_addr()
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({"http": proxy_addr, "https": proxy_addr})
+    )
+    ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
+    with st.stats_lock:
+        cur_node = str(st.live_state.get("current_node") or "")
+
+    def _fetch(url: str, timeout: float = 5.0):
+        t0 = time.perf_counter()
+        req = urllib.request.Request(url, headers={"User-Agent": ua, "Accept-Language": "en-US,en;q=0.9"})
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                code = int(getattr(resp, "status", 200) or 200)
+                body = resp.read(4096).decode("utf-8", errors="ignore")
+                return code, body, int((time.perf_counter() - t0) * 1000)
+        except urllib.error.HTTPError as e:
+            body = ""
+            try:
+                body = e.read(2048).decode("utf-8", errors="ignore")
+            except Exception:
+                pass
+            return int(e.code), body, int((time.perf_counter() - t0) * 1000)
+        except Exception:
+            return 0, "", int((time.perf_counter() - t0) * 1000)
+
+    def _check_chatgpt():
+        code, body, ms = _fetch("https://chatgpt.com/cdn-cgi/trace", 5.0)
+        loc = ""
+        if body:
+            m = re.search(r"^loc=([A-Z]{2})", body, re.M)
+            if m:
+                loc = m.group(1)
+        blocked_locs = {"CN", "HK", "RU", "BY", "KP", "IR", "SY"}
+        if code == 200 and loc:
+            if loc in blocked_locs:
+                return {"key": "chatgpt", "name": "ChatGPT", "status": "fail", "label": f"受限 ({loc})", "ms": ms, "loc": loc}
+            return {"key": "chatgpt", "name": "ChatGPT", "status": "ok", "label": f"已解锁 ({loc})", "ms": ms, "loc": loc}
+        return {"key": "chatgpt", "name": "ChatGPT", "status": "fail", "label": "不可达", "ms": ms, "loc": loc}
+
+    def _check_claude():
+        code, body, ms = _fetch("https://claude.ai/cdn-cgi/trace", 5.0)
+        loc = ""
+        if body:
+            m = re.search(r"^loc=([A-Z]{2})", body, re.M)
+            if m:
+                loc = m.group(1)
+        blocked_locs = {"CN", "HK", "MO", "RU", "BY", "KP", "IR", "SY"}
+        if code == 200 and loc:
+            if loc in blocked_locs:
+                return {"key": "claude", "name": "Claude", "status": "fail", "label": f"受限 ({loc})", "ms": ms, "loc": loc}
+            return {"key": "claude", "name": "Claude", "status": "ok", "label": f"已解锁 ({loc})", "ms": ms, "loc": loc}
+        return {"key": "claude", "name": "Claude", "status": "fail", "label": "不可达", "ms": ms, "loc": loc}
+
+    def _check_gemini():
+        code, body, ms = _fetch("https://gemini.google.com/", 5.0)
+        if code in (200, 301, 302):
+            low = body.lower()
+            if "isn't supported in your country" in low or "not available in your country" in low:
+                return {"key": "gemini", "name": "Gemini", "status": "fail", "label": "地区受限", "ms": ms}
+            return {"key": "gemini", "name": "Gemini", "status": "ok", "label": "已解锁", "ms": ms}
+        return {"key": "gemini", "name": "Gemini", "status": "fail", "label": "不可达", "ms": ms}
+
+    def _check_netflix():
+        code1, _, ms1 = _fetch("https://www.netflix.com/title/70143836", 5.0)
+        if code1 == 200:
+            return {"key": "netflix", "name": "Netflix", "status": "ok", "label": "完整解锁", "ms": ms1}
+        if code1 == 404:
+            code2, _, ms2 = _fetch("https://www.netflix.com/title/80018499", 4.0)
+            if code2 == 200:
+                return {"key": "netflix", "name": "Netflix", "status": "partial", "label": "仅自制剧", "ms": ms2}
+            return {"key": "netflix", "name": "Netflix", "status": "fail", "label": "地区受限", "ms": ms1}
+        if code1 == 403:
+            return {"key": "netflix", "name": "Netflix", "status": "fail", "label": "被拦截", "ms": ms1}
+        return {"key": "netflix", "name": "Netflix", "status": "fail", "label": "不可达", "ms": ms1}
+
+    def _check_youtube():
+        code, body, ms = _fetch("https://www.youtube.com/premium", 5.0)
+        if code == 200:
+            m = re.search(r'"GL"\s*:\s*"([A-Z]{2})"', body)
+            loc = m.group(1) if m else ""
+            if "not available in your country" in body.lower():
+                return {"key": "youtube", "name": "YouTube", "status": "partial", "label": f"无会员 ({loc or '--'})", "ms": ms}
+            return {"key": "youtube", "name": "YouTube", "status": "ok", "label": f"已解锁{f' ({loc})' if loc else ''}", "ms": ms}
+        return {"key": "youtube", "name": "YouTube", "status": "fail", "label": "不可达", "ms": ms}
+
+    def _check_disney():
+        code, body, ms = _fetch("https://www.disneyplus.com/", 5.0)
+        if code in (200, 301, 302):
+            if "unavailable" in body.lower() or "not available" in body.lower():
+                return {"key": "disney", "name": "Disney+", "status": "fail", "label": "地区受限", "ms": ms}
+            return {"key": "disney", "name": "Disney+", "status": "ok", "label": "可访问", "ms": ms}
+        if code == 403:
+            return {"key": "disney", "name": "Disney+", "status": "fail", "label": "受限 (403)", "ms": ms}
+        return {"key": "disney", "name": "Disney+", "status": "fail", "label": "不可达", "ms": ms}
+
+    tasks = [_check_chatgpt, _check_claude, _check_gemini, _check_netflix, _check_youtube, _check_disney]
+    results = [None] * len(tasks)
+    threads = []
+    for idx, fn in enumerate(tasks):
+        def _runner(i=idx, f=fn):
+            try:
+                results[i] = f()
+            except Exception:
+                results[i] = {"key": f"t{i}", "name": "未知", "status": "fail", "label": "检测异常", "ms": 0}
+        t = threading.Thread(target=_runner, daemon=True)
+        t.start()
+        threads.append(t)
+    for t in threads:
+        t.join(timeout=6.0)
+
+    items = [r for r in results if r is not None]
+    exit_loc = ""
+    for it in items:
+        if it.get("loc"):
+            exit_loc = it["loc"]
+            break
+    return {"ok": True, "node": cur_node, "exit_loc": exit_loc, "items": items}
+
+
+# ---------------- 创意功能：异常自动切节点（故障自愈） ----------------
+def set_auto_heal(enable: bool) -> dict:
+    prefs = st.load_prefs()
+    prefs["auto_heal"] = bool(enable)
+    st.save_prefs(prefs)
+    return {"ok": True, "auto_heal": bool(enable)}
+
+
+def _detect_node_region(node_name: str) -> str:
+    s = str(node_name or "").upper()
+    for reg, kws in st.REGION_KEYWORDS.items():
+        if reg == "自动":
+            continue
+        if any(k.upper() in s for k in kws):
+            return reg
+    return ""
+
+
+def _auto_heal_loop():
+    """后台每 45 秒静默探活当前节点；连续 2 次超时且开启自愈时自动切至同地区最快备用节点。"""
+    fail_streak = 0
+    while True:
+        time.sleep(45.0)
+        try:
+            if not cs.is_api_online():
+                fail_streak = 0
+                with st.stats_lock:
+                    st.live_state["node_delay"] = 0
+                continue
+            cfg = cs.mihomo_request("GET", "/configs", timeout=2.0)
+            if str(cfg.get("mode") or "rule").lower() == "direct":
+                fail_streak = 0
+                continue
+            pdata = cs.mihomo_request("GET", "/proxies", timeout=2.5)
+            proxies = pdata.get("proxies", {})
+            gname, ginfo = None, None
+            for n, info in proxies.items():
+                if info.get("type") == "Selector" and n != "GLOBAL":
+                    gname, ginfo = n, info
+                    break
+            if not gname or not ginfo:
+                continue
+            cur_node = str(ginfo.get("now") or "")
+            if not cur_node or cur_node in ("DIRECT", "REJECT"):
+                fail_streak = 0
+                continue
+
+            # 测当前节点延迟
+            cur_delay = 0
+            try:
+                r = cs.mihomo_request(
+                    "GET",
+                    f"/proxies/{urllib.parse.quote(cur_node, safe='')}/delay?timeout=3500&url={urllib.parse.quote(st.DELAY_TEST_URL, safe='')}",
+                    timeout=4.5,
+                )
+                cur_delay = int(r.get("delay") or 0)
+            except Exception:
+                cur_delay = 0
+
+            if cur_delay > 0:
+                fail_streak = 0
+                with st.stats_lock:
+                    st.live_state["node_delay"] = cur_delay
+                continue
+
+            fail_streak += 1
+            with st.stats_lock:
+                st.live_state["node_delay"] = -1
+
+            prefs = st.load_prefs()
+            if not bool(prefs.get("auto_heal", True)) or fail_streak < 2:
+                continue
+
+            # 连续 2 次超时：优先在同地区找最快备用节点，否则全局找最快备用节点
+            all_nodes = [c for c in (ginfo.get("all") or []) if c not in (cur_node, "DIRECT", "REJECT")]
+            reg = _detect_node_region(cur_node)
+            same_reg = [c for c in all_nodes if reg and _detect_node_region(c) == reg]
+            pool = (same_reg[:8] + [c for c in all_nodes if c not in same_reg][:6]) if same_reg else all_nodes[:10]
+
+            best_node = None
+            best_delay = 99999
+            for cand in pool:
+                try:
+                    r2 = cs.mihomo_request(
+                        "GET",
+                        f"/proxies/{urllib.parse.quote(cand, safe='')}/delay?timeout=2500&url={urllib.parse.quote(st.DELAY_TEST_URL, safe='')}",
+                        timeout=3.5,
+                    )
+                    d2 = int(r2.get("delay") or 0)
+                    if 0 < d2 < best_delay:
+                        best_delay = d2
+                        best_node = cand
+                        if same_reg and cand in same_reg and d2 < 260:
+                            break
+                except Exception:
+                    continue
+
+            if best_node:
+                cs.mihomo_request("PUT", f"/proxies/{urllib.parse.quote(gname, safe='')}", {"name": best_node}, timeout=3)
+                fail_streak = 0
+                now_ts = time.time()
+                short_name = best_node if len(best_node) <= 16 else best_node[:15] + "…"
+                with st.stats_lock:
+                    st.live_state["current_node"] = best_node
+                    st.live_state["node_delay"] = best_delay
+                    st.live_state["last_heal"] = {
+                        "ts": int(now_ts),
+                        "from": cur_node,
+                        "to": best_node,
+                        "delay": best_delay,
+                    }
+                    st.live_state["pet_event"] = f"刚刚有点卡，已帮你切到 {short_name} 啦~"
+                    st.live_state["pet_event_ts"] = now_ts
+        except Exception:
+            pass

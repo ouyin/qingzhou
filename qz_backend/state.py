@@ -13,8 +13,8 @@ from pathlib import Path
 # 轻舟 — 全局常量、路径、共享运行时状态与持久化读写
 # ==============================================================================
 APP_NAME = "轻舟"
-APP_VERSION = "1.5.4"
-VALID_UI_STYLES = ("anime", "xianxia", "apocalypse", "cyberpunk", "minimal")
+APP_VERSION = "1.5.5"
+VALID_UI_STYLES = ("anime", "xianxia", "apocalypse", "cyberpunk", "spring", "minimal")
 REGION_KEYWORDS = {
     "香港": ("香港", "HK", "Hong Kong", "HongKong"),
     "日本": ("日本", "JP", "Japan", "东京", "大阪"),
@@ -59,15 +59,106 @@ RULES_FILE = CONFIG_DIR / "custom_rules.json"
 PREFS_FILE = CONFIG_DIR / "user_prefs.json"
 LOG_FILE = CONFIG_DIR / "mihomo.log"
 PID_FILE = CONFIG_DIR / "mihomo.pid"
+CORE_STOP_FILE = CONFIG_DIR / "mihomo_stop.flag"
+CORE_HELPER_SPEC_FILE = CONFIG_DIR / "mihomo_helper.json"
 PORT_FILE = CONFIG_DIR / "web_port.txt"
 WINDOW_LAUNCH_FILE = CONFIG_DIR / "window_launch.ts"
 
 UI_FILE = RES_DIR / "ui" / "index.html"
 UI_CSS_FILE = RES_DIR / "ui" / "styles.css"
 UI_JS_FILE = RES_DIR / "ui" / "app.js"
+THEMES_MANIFEST_FILE = RES_DIR / "ui" / "themes" / "themes.json"
+USER_THEMES_DIR = CONFIG_DIR / "themes"
+USER_PET_DIR = CONFIG_DIR / "pet"
 ICON_FILE = RES_DIR / "ui" / "qingzhou.ico"
 PET_HAPPY_FILE = RES_DIR / "ui" / "pet" / "pet_happy.png"
 PET_SLEEP_FILE = RES_DIR / "ui" / "pet" / "pet_sleep.png"
+
+_themes_manifest_cache: tuple[tuple[float, float], dict] = ((0.0, 0.0), {})
+
+
+def _read_manifest_file(path: Path) -> dict:
+    try:
+        if path.exists():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {}
+
+
+def load_themes_manifest() -> dict:
+    """读取并按 mtime 缓存主题清单，自动合并外部 config/themes/themes.json，新增节气/节日主题无需改代码或重新打包。"""
+    global _themes_manifest_cache
+    user_mf_file = USER_THEMES_DIR / "themes.json"
+    mt_builtin = THEMES_MANIFEST_FILE.stat().st_mtime if THEMES_MANIFEST_FILE.exists() else 0.0
+    mt_user = user_mf_file.stat().st_mtime if user_mf_file.exists() else 0.0
+    sig = (mt_builtin, mt_user)
+    if _themes_manifest_cache[0] == sig and _themes_manifest_cache[1]:
+        return _themes_manifest_cache[1]
+
+    base = _read_manifest_file(THEMES_MANIFEST_FILE)
+    ext = _read_manifest_file(user_mf_file)
+
+    cats_map: dict[str, dict] = {}
+    for src in (base, ext):
+        for c in (src.get("categories") or []):
+            if isinstance(c, dict) and c.get("id"):
+                cid = str(c["id"]).strip().lower()
+                cats_map[cid] = {**cats_map.get(cid, {}), **c, "id": cid}
+
+    themes_map: dict[str, dict] = {}
+    for src in (base, ext):
+        for t in (src.get("themes") or []):
+            if isinstance(t, dict) and t.get("id"):
+                tid = str(t["id"]).strip().lower()
+                if all(ch.isalnum() or ch in "_-" for ch in tid):
+                    prev = themes_map.get(tid, {})
+                    merged = {**prev, **t, "id": tid}
+                    if isinstance(prev.get("pet_quotes"), dict) and isinstance(t.get("pet_quotes"), dict):
+                        merged["pet_quotes"] = {**prev["pet_quotes"], **t["pet_quotes"]}
+                    themes_map[tid] = merged
+
+    if themes_map:
+        result = {
+            "categories": list(cats_map.values()) or [
+                {"id": "all", "label": "全部"},
+                {"id": "classic", "label": "经典风格"},
+                {"id": "festival", "label": "传统节日"},
+                {"id": "solar", "label": "二十四节气"},
+            ],
+            "themes": list(themes_map.values()),
+        }
+        _themes_manifest_cache = (sig, result)
+        return result
+
+    return {
+        "categories": [{"id": "all", "label": "全部"}, {"id": "classic", "label": "经典风格"}],
+        "themes": [{"id": s, "name": s, "subtitle": "", "category": "classic", "has_bg": s != "minimal"} for s in VALID_UI_STYLES],
+    }
+
+
+def get_valid_ui_styles() -> tuple[str, ...]:
+    mf = load_themes_manifest()
+    ids = [str(t.get("id") or "").strip().lower() for t in (mf.get("themes") or []) if t.get("id")]
+    return tuple(ids) if ids else VALID_UI_STYLES
+
+
+def match_seasonal_theme_id(month_day: str) -> str:
+    """按 MM-DD 匹配当前生效的节日或节气主题 ID（支持跨年区间如 12-28~02-18）。"""
+    mf = load_themes_manifest()
+    for t in (mf.get("themes") or []):
+        dr = t.get("date_range")
+        if isinstance(dr, list) and len(dr) == 2:
+            start_md, end_md = str(dr[0]), str(dr[1])
+            if start_md <= end_md:
+                if start_md <= month_day <= end_md:
+                    return str(t.get("id") or "")
+            else:
+                if month_day >= start_md or month_day <= end_md:
+                    return str(t.get("id") or "")
+    return ""
 
 AUTOSTART_NAME = "Qingzhou"
 LEGACY_AUTOSTART_NAME = "QingZhouProxy"
@@ -104,6 +195,7 @@ _prefs_cache: dict | None = None
 _instance_mutex = None
 
 core_proc = None
+core_elevated = False
 core_log_handle = None
 core_start_ts = None
 core_lock = threading.Lock()
@@ -136,6 +228,10 @@ live_state = {
     "current_node": "",
     "mode": "rule",
     "tun_enabled": False,
+    "node_delay": 0,
+    "pet_event": "",
+    "pet_event_ts": 0.0,
+    "last_heal": None,
 }
 last_save_ts = 0.0
 

@@ -24,7 +24,7 @@ from qz_backend import updater
 # 轻舟 — 独立极简智能代理客户端入口（HTTP API 路由 + 启动生命周期）
 # ==============================================================================
 APP_NAME = "轻舟"
-APP_VERSION = "1.5.4"
+APP_VERSION = "1.5.5"
 st.APP_NAME = APP_NAME
 st.APP_VERSION = APP_VERSION
 
@@ -161,8 +161,11 @@ class Handler(BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(parsed.query)
             req_style = (qs.get("style", [""])[0] or st.load_prefs().get("ui_style", "anime")).strip().lower()
             search_targets = []
-            if req_style in ("xianxia", "apocalypse", "cyberpunk"):
+            if req_style and req_style not in ("anime", "minimal") and all(c.isalnum() or c in "_-" for c in req_style):
                 search_targets.extend([
+                    (st.USER_THEMES_DIR / f"mascot_{req_style}.webp", "image/webp"),
+                    (st.USER_THEMES_DIR / f"mascot_{req_style}.png", "image/png"),
+                    (st.USER_THEMES_DIR / f"mascot_{req_style}.jpg", "image/jpeg"),
                     (st.RES_DIR / "ui" / "themes" / f"mascot_{req_style}.webp", "image/webp"),
                     (st.RES_DIR / "ui" / "themes" / f"mascot_{req_style}.png", "image/png"),
                     (st.RES_DIR / "ui" / "themes" / f"mascot_{req_style}.jpg", "image/jpeg"),
@@ -175,7 +178,8 @@ class Handler(BaseHTTPRequestHandler):
             ])
             for p, ctype in search_targets:
                 if p.exists():
-                    self._serve_cached_file(p, ctype, cache_max_age=86400)
+                    is_ext = p.parent == st.USER_THEMES_DIR
+                    self._serve_cached_file(p, ctype, cache_max_age=0 if is_ext else 86400)
                     return
             self.send_response(404)
             self.end_headers()
@@ -197,8 +201,11 @@ class Handler(BaseHTTPRequestHandler):
                     (st.CONFIG_DIR / "custom_bg.png", "image/png"),
                     (st.CONFIG_DIR / "custom_bg.jpg", "image/jpeg"),
                 ])
-            if req_style in ("xianxia", "apocalypse", "cyberpunk"):
+            if req_style and req_style not in ("anime", "minimal") and all(c.isalnum() or c in "_-" for c in req_style):
                 search_targets.extend([
+                    (st.USER_THEMES_DIR / f"{req_style}.webp", "image/webp"),
+                    (st.USER_THEMES_DIR / f"{req_style}.png", "image/png"),
+                    (st.USER_THEMES_DIR / f"{req_style}.jpg", "image/jpeg"),
                     (st.RES_DIR / "ui" / "themes" / f"{req_style}.webp", "image/webp"),
                     (st.RES_DIR / "ui" / "themes" / f"{req_style}.png", "image/png"),
                     (st.RES_DIR / "ui" / "themes" / f"{req_style}.jpg", "image/jpeg"),
@@ -210,11 +217,22 @@ class Handler(BaseHTTPRequestHandler):
             ])
             for p, ctype in search_targets:
                 if p.exists():
-                    is_custom = p.parent == st.CONFIG_DIR
+                    is_custom = p.parent in (st.CONFIG_DIR, st.USER_THEMES_DIR)
                     self._serve_cached_file(p, ctype, cache_max_age=0 if is_custom else 86400)
                     return
             self.send_response(404)
             self.end_headers()
+            return
+
+        if path == "/api/themes":
+            mf = st.load_themes_manifest()
+            prefs_t = st.load_prefs()
+            self._send_json({
+                "ok": True,
+                "categories": mf.get("categories") or [],
+                "themes": mf.get("themes") or [],
+                "auto_season_theme": bool(prefs_t.get("auto_season_theme", False)),
+            })
             return
 
         if path == "/api/settings":
@@ -236,10 +254,14 @@ class Handler(BaseHTTPRequestHandler):
             html_text = st.UI_FILE.read_text(encoding="utf-8")
             prefs = st.load_prefs()
             init_style = str(prefs.get("ui_style") or "anime").strip().lower()
-            if init_style not in st.VALID_UI_STYLES:
+            if bool(prefs.get("auto_season_theme", False)):
+                matched_seasonal = st.match_seasonal_theme_id(datetime.now().strftime("%m-%d"))
+                if matched_seasonal:
+                    init_style = matched_seasonal
+            if init_style not in st.get_valid_ui_styles():
                 init_style = "anime"
             init_theme = "dark" if str(prefs.get("ui_theme") or "light").strip().lower() == "dark" else "light"
-            init_bg_css = "none" if init_style == "minimal" else f"url('/api/bg?style={init_style}&theme={init_theme}')"
+            init_bg_css = "none" if init_style == "minimal" else f"url('/api/bg?style={init_style}&v=0')"
             html_text = html_text.replace(
                 '<html lang="zh-CN" data-theme="light">',
                 f'<html lang="zh-CN" data-theme="{init_theme}" data-style="{init_style}">',
@@ -297,11 +319,18 @@ class Handler(BaseHTTPRequestHandler):
                     "peak_down": st.live_state["peak_down"],
                     "active": st.live_state["active"],
                 }
+            today_key = datetime.now().strftime("%Y-%m-%d")
+            with st.stats_lock:
                 scene = st.live_state["scene"]
+                node_delay = int(st.live_state.get("node_delay") or 0)
+                last_heal = st.live_state.get("last_heal")
                 total_up = st.traffic_stats["total_up"]
                 total_down = st.traffic_stats["total_down"]
                 total_reqs = st.traffic_stats["total_reqs"]
                 host_count = len(st.traffic_stats["by_host"])
+                td = st.traffic_stats["daily"].get(today_key) or {}
+                today_bytes = int(td.get("up") or 0) + int(td.get("down") or 0)
+            prefs_now = st.load_prefs()
             if api_online and st.core_start_ts is None:
                 st.core_start_ts = time.time()
             uptime = int(time.time() - st.core_start_ts) if (api_online and st.core_start_ts) else 0
@@ -326,6 +355,11 @@ class Handler(BaseHTTPRequestHandler):
                     "speed": spd,
                     "total_up": total_up,
                     "total_down": total_down,
+                    "today_bytes": today_bytes,
+                    "node_delay": node_delay,
+                    "auto_heal": bool(prefs_now.get("auto_heal", True)),
+                    "pet_capsule": bool(prefs_now.get("pet_capsule", True)),
+                    "last_heal": last_heal,
                     "total_reqs": total_reqs,
                     "host_count": host_count,
                     "rule_count_custom": st.get_custom_rules_count(),
@@ -544,9 +578,24 @@ class Handler(BaseHTTPRequestHandler):
             body = self._read_json()
             self._send_json(shell.set_pet_size(body.get("size", 184)))
             return
+        if path == "/api/pet/capsule":
+            body = self._read_json()
+            self._send_json(shell.set_pet_capsule(bool(body.get("enable", True))))
+            return
+        if path == "/api/unlock-check":
+            self._send_json(sr.probe_unlock_status())
+            return
+        if path == "/api/settings/auto-heal":
+            body = self._read_json()
+            self._send_json(sr.set_auto_heal(bool(body.get("enable", True))))
+            return
         if path == "/api/style":
             body = self._read_json()
             self._send_json(shell.set_ui_style(body.get("style", "anime")))
+            return
+        if path == "/api/settings/auto-season-theme":
+            body = self._read_json()
+            self._send_json(shell.set_auto_season_theme(bool(body.get("enable", False))))
             return
         if path == "/api/theme":
             body = self._read_json()
@@ -826,6 +875,11 @@ def _auto_connect_on_boot():
 
 
 def main():
+    if "--tun-core-helper" in sys.argv:
+        idx = sys.argv.index("--tun-core-helper")
+        spec_path = sys.argv[idx + 1] if idx + 1 < len(sys.argv) else ""
+        cs.run_tun_core_helper(spec_path)
+        return
     if "--install" in sys.argv:
         res = cs.create_shortcuts()
         print(json.dumps(res, ensure_ascii=False))
@@ -904,6 +958,7 @@ def main():
 
         threading.Timer(1.2, _delayed_start_pet).start()
     threading.Thread(target=sr._traffic_collector_loop, daemon=True).start()
+    threading.Thread(target=sr._auto_heal_loop, daemon=True).start()
     threading.Timer(0.6, _auto_connect_on_boot).start()
 
     # 优先使用 pywebview (Edge WebView2) 作为独立原生桌面窗口，关闭时最小化到系统托盘

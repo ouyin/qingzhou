@@ -1,5 +1,6 @@
 import ctypes
 import datetime
+import json
 import math
 import os
 import random
@@ -7,6 +8,23 @@ import threading
 import time
 from ctypes import wintypes
 from pathlib import Path
+
+
+def _hex_to_argb(val, default_alpha: int = 0xFF):
+    """将 #RRGGBB / #AARRGGBB 或整数转换为 GDI+ ARGB 颜色值。"""
+    if isinstance(val, int):
+        return val & 0xFFFFFFFF
+    if not isinstance(val, str):
+        return None
+    s = val.strip().lstrip("#")
+    try:
+        if len(s) == 6:
+            return ((default_alpha & 0xFF) << 24) | int(s, 16)
+        if len(s) == 8:
+            return int(s, 16) & 0xFFFFFFFF
+    except ValueError:
+        return None
+    return None
 
 # ==============================================================================
 # 轻舟桌面看板娘（桌宠）— 纯 Python 标准库 + Windows 原生 GDI+ 分层窗口
@@ -107,6 +125,15 @@ STYLE_QUOTES = {
         "roam_start": ["启动全息漫游协议~", "反重力推进器点火，飘一会儿~", "桌面巡航中，扫描像素点~"],
         "roam_end": ["坐标锁定，悬停待命~", "漫游任务完成，继续值守~"],
     },
+    "spring": {
+        "conn": ["新年顺风顺水，轻舟全速护航！", "灯火长明，万事胜意，冲浪愉快~", "福气满格，航线一路畅通！"],
+        "sleep": ["抱着福袋小憩中，双击叫醒我~", "新春休整中，右键一键启航~"],
+        "pat": ["新年快乐！摸摸头沾沾福气呀~", "恭喜发财，红包拿来~ 嘿嘿 ♪", "福气 +99！新的一年也要一起冲浪~"],
+        "poke": ["诶呀，别戳我的小红灯笼嘛~", "福气都在口袋里装满啦，不信你再戳~"],
+        "dizzy": ["呜哇~ 灯笼都要晃掉啦 @_@", "慢点慢点，团子头转晕啦~"],
+        "roam_start": ["提着小灯笼逛庙会去咯~", "出去放烟花转一圈~", "新春巡游开始，给桌面送福气！"],
+        "roam_end": ["逛完庙会回来啦，继续为你守岁~", "福气派送完毕，回来值班咯~"],
+    },
 }
 
 # 日间清透琉璃色板 (bg_argb, text_argb, border_argb, particle_heart_argb, particle_star_argb)
@@ -115,6 +142,7 @@ STYLE_BUBBLE_PALETTES = {
     "xianxia": (0xF4FCF7EA, 0xFF3E2D1A, 0xE5B8893A, 0xFFF472B6, 0xFFEAB308),
     "apocalypse": (0xF4FDF5E8, 0xFF5C2D12, 0xE5D97706, 0xFFFB7185, 0xFFF59E0B),
     "cyberpunk": (0xF2F0F9FF, 0xFF0C4A6E, 0xE506B6D4, 0xFFE879F9, 0xFF22D3EE),
+    "spring": (0xF5FFF5EE, 0xFF5C1514, 0xE8DC2626, 0xFFEF4444, 0xFFF59E0B),
     "minimal": (0xF5F8FAFC, 0xFF0F172A, 0xD894A3B8, 0xFFFB7185, 0xFF38BDF8),
 }
 
@@ -124,6 +152,7 @@ STYLE_DARK_BUBBLE_PALETTES = {
     "xianxia": (0xEE1A1611, 0xFFF7EBD2, 0xECD9A441, 0xFFF472B6, 0xFFFCD34D),
     "apocalypse": (0xEE1E1612, 0xFFFCEAD9, 0xECF97316, 0xFFFB7185, 0xFFFBBF24),
     "cyberpunk": (0xEE0B1322, 0xFFE2F3FF, 0xF022D3EE, 0xFFE879F9, 0xFF38BDF8),
+    "spring": (0xEE240D0E, 0xFFFEF2E8, 0xF0F59E0B, 0xFFF87171, 0xFFFBBF24),
     "minimal": (0xEE111827, 0xFFF1F5F9, 0xDC64748B, 0xFFFB7185, 0xFF7DD3FC),
 }
 
@@ -166,6 +195,33 @@ def _shorten(text: str, max_len: int = 12) -> str:
     if len(s) <= max_len:
         return s
     return s[: max_len - 1] + "…"
+
+
+WATER_REMINDER_QUOTES = [
+    "♥ 坐满 45 分钟啦，喝口温水、眺望下远处吧~",
+    "✦ 起来活动一下肩颈，顺手补杯水哦~",
+    "♥ 水分补给时间到！站起来伸个大懒腰吧~",
+    "✦ 屏幕看久啦，眨眨眼喝口水再继续~",
+]
+
+SEASONAL_FALLBACK_GREETINGS = [
+    ("12-31", "12-31", ["岁末跨年愉快呀~ 轻舟陪你迎接崭新的一年！"]),
+    ("01-01", "01-03", ["元旦快乐呀~ 新年第一天，轻舟陪你一路顺风！"]),
+    ("02-03", "02-05", ["立春啦~ 万物复苏，轻舟伴你开启顺畅新季！"]),
+    ("04-04", "04-06", ["清明时节细雨绵绵，出门记得带伞哦~"]),
+    ("05-01", "05-05", ["小长假愉快~ 轻舟随时为你护航！"]),
+    ("06-21", "06-22", ["夏至日长，记得多喝水防暑降温哦~"]),
+    ("08-07", "08-09", ["立秋微凉，记得添衣贴秋膘呀~"]),
+    ("09-22", "09-24", ["秋分昼夜平分，愿你顺心惬意每一天~"]),
+    ("10-01", "10-07", ["国庆假期快乐！畅游网络交给我吧~"]),
+    ("12-21", "12-23", ["冬至安康呀~ 今天记得吃热腾腾的饺子或汤圆哦~"]),
+]
+
+
+def _match_md_range(md: str, start_md: str, end_md: str) -> bool:
+    if start_md <= end_md:
+        return start_md <= md <= end_md
+    return md >= start_md or md <= end_md
 
 
 def _time_greeting() -> str:
@@ -220,6 +276,8 @@ def start_pet(
     save_pos_cb,
     pet_dir: Path = None,
     on_size_cb=None,
+    user_pet_dir: Path = None,
+    themes_manifest_files=None,
 ):
     """启动轻量桌面看板娘（已运行时直接返回）。"""
     global _pet_thread
@@ -230,6 +288,9 @@ def start_pet(
             return True
 
     sprites_dir = pet_dir if pet_dir is not None else happy_png.parent
+    manifest_paths = [Path(p) for p in (themes_manifest_files or []) if p]
+    if not manifest_paths:
+        manifest_paths = [sprites_dir.parent / "themes" / "themes.json"]
 
     def _run():
         global _pet_hwnd
@@ -461,15 +522,93 @@ def start_pet(
             gdiplus.GdiplusShutdown(gdip_token)
             return
 
-        for _s in ("xianxia", "apocalypse", "cyberpunk"):
-            _load_bmp(sprites_dir / f"{_s}_happy.png")
-            _load_bmp(sprites_dir / f"{_s}_sleep.png")
+        _MAX_CACHED_STYLES = 4
+        _style_lru: list[str] = []
+        _manifest_cache = {"sig": None, "themes": {}}
+
+        def _get_manifest_theme_map():
+            sig = tuple(p.stat().st_mtime if p and p.exists() else 0.0 for p in manifest_paths)
+            if _manifest_cache["sig"] == sig:
+                return _manifest_cache["themes"], sig
+            merged = {}
+            for p in manifest_paths:
+                try:
+                    if not p or not p.exists():
+                        continue
+                    data = json.loads(p.read_text(encoding="utf-8"))
+                    if not isinstance(data, dict):
+                        continue
+                    for t in (data.get("themes") or []):
+                        if isinstance(t, dict) and t.get("id"):
+                            tid = str(t["id"]).strip().lower()
+                            prev = merged.get(tid, {})
+                            item = {**prev, **t, "id": tid}
+                            if isinstance(prev.get("pet_quotes"), dict) and isinstance(t.get("pet_quotes"), dict):
+                                item["pet_quotes"] = {**prev["pet_quotes"], **t["pet_quotes"]}
+                            merged[tid] = item
+                except Exception:
+                    pass
+            _manifest_cache["sig"] = sig
+            _manifest_cache["themes"] = merged
+            return merged, sig
+
+        def _get_style_quotes(style_name: str) -> dict:
+            s = str(style_name or "").strip().lower()
+            base = dict(STYLE_QUOTES.get(s) or {})
+            tmap, _ = _get_manifest_theme_map()
+            extra = (tmap.get(s) or {}).get("pet_quotes")
+            if isinstance(extra, dict):
+                for k, v in extra.items():
+                    if isinstance(v, list) and v:
+                        base[k] = [str(x) for x in v if x]
+            return base
+
+        def _parse_manifest_palette(raw, is_dark: bool):
+            if isinstance(raw, dict):
+                raw = [raw.get("bg"), raw.get("txt"), raw.get("border"), raw.get("heart"), raw.get("star")]
+            if not isinstance(raw, (list, tuple)) or len(raw) < 5:
+                return None
+            default_alphas = (0xF2 if is_dark else 0xF5, 0xFF, 0xF0, 0xFF, 0xFF)
+            parsed = []
+            for val, da in zip(raw[:5], default_alphas):
+                c = _hex_to_argb(val, da)
+                if c is None:
+                    return None
+                parsed.append(c)
+            return tuple(parsed)
+
+        def _evict_old_sprites():
+            while len(_style_lru) > _MAX_CACHED_STYLES:
+                old_s = _style_lru.pop(0)
+                dirs = [d for d in (user_pet_dir, sprites_dir) if d is not None]
+                for d in dirs:
+                    for suf in ("_happy.png", "_sleep.png"):
+                        k = str(d / f"{old_s}{suf}")
+                        bmp = loaded_bmps.pop(k, None)
+                        if bmp and bmp.value:
+                            try:
+                                gdiplus.GdipDisposeImage(bmp)
+                            except Exception:
+                                pass
+
+        def _load_style_bmp(style_id: str, suffix: str):
+            if user_pet_dir is not None:
+                ext_p = user_pet_dir / f"{style_id}{suffix}"
+                if ext_p.exists():
+                    b = _load_bmp(ext_p)
+                    if b.value:
+                        return b
+            return _load_bmp(sprites_dir / f"{style_id}{suffix}")
 
         def _get_sprite(style_name: str, connected: bool):
-            s = style_name if style_name in ("xianxia", "apocalypse", "cyberpunk") else ""
-            if s:
-                cand_h = _load_bmp(sprites_dir / f"{s}_happy.png")
-                cand_s = _load_bmp(sprites_dir / f"{s}_sleep.png")
+            s = str(style_name or "").strip().lower()
+            if s and s not in ("anime", "minimal") and all(c.isalnum() or c in "_-" for c in s):
+                if s in _style_lru:
+                    _style_lru.remove(s)
+                _style_lru.append(s)
+                _evict_old_sprites()
+                cand_h = _load_style_bmp(s, "_happy.png")
+                cand_s = _load_style_bmp(s, "_sleep.png")
                 if connected:
                     if cand_h.value:
                         return cand_h
@@ -490,9 +629,11 @@ def start_pet(
             gdiplus.GdipCreateFontFamilyFromName("Microsoft YaHei", None, ctypes.byref(font_family))
         gp_font = ctypes.c_void_p()
         gp_zzz_font = ctypes.c_void_p()
+        gp_cap_font = ctypes.c_void_p()
         if font_family.value:
             gdiplus.GdipCreateFont(font_family, ctypes.c_float(12.8), 0, 2, ctypes.byref(gp_font))
             gdiplus.GdipCreateFont(font_family, ctypes.c_float(14.5), 1, 2, ctypes.byref(gp_zzz_font))  # Bold
+            gdiplus.GdipCreateFont(font_family, ctypes.c_float(10.5), 1, 2, ctypes.byref(gp_cap_font))  # Capsule Bold
         gp_strfmt = ctypes.c_void_p()
         gdiplus.GdipCreateStringFormat(0, 0, ctypes.byref(gp_strfmt))
         if gp_strfmt.value:
@@ -502,6 +643,7 @@ def start_pet(
         palette_res = {
             "style": None,
             "theme": None,
+            "mf_sig": None,
             "brush_bg": ctypes.c_void_p(),
             "brush_txt": ctypes.c_void_p(),
             "pen_border": ctypes.c_void_p(),
@@ -512,9 +654,15 @@ def start_pet(
         }
 
         def _apply_bubble_palette(style_name: str, theme_name: str = "light"):
-            s = style_name if style_name in STYLE_BUBBLE_PALETTES else "anime"
+            s_raw = str(style_name or "anime").strip().lower() or "anime"
             t = "dark" if theme_name == "dark" else "light"
-            if palette_res["style"] == s and palette_res["theme"] == t and palette_res["brush_bg"].value:
+            tmap, mf_sig = _get_manifest_theme_map()
+            if (
+                palette_res["style"] == s_raw
+                and palette_res["theme"] == t
+                and palette_res["mf_sig"] == mf_sig
+                and palette_res["brush_bg"].value
+            ):
                 return
             if palette_res["brush_bg"].value:
                 gdiplus.GdipDeleteBrush(palette_res["brush_bg"])
@@ -528,8 +676,17 @@ def start_pet(
             if palette_res["pen_glow"].value:
                 gdiplus.GdipDeletePen(palette_res["pen_glow"])
                 palette_res["pen_glow"] = ctypes.c_void_p()
-            table = STYLE_DARK_BUBBLE_PALETTES if t == "dark" else STYLE_BUBBLE_PALETTES
-            bg_c, txt_c, bd_c, heart_c, star_c = table[s]
+            t_meta = tmap.get(s_raw) or {}
+            mf_pal = _parse_manifest_palette(
+                t_meta.get("pet_palette_dark" if t == "dark" else "pet_palette_light"),
+                is_dark=(t == "dark"),
+            )
+            if mf_pal is not None:
+                bg_c, txt_c, bd_c, heart_c, star_c = mf_pal
+            else:
+                table = STYLE_DARK_BUBBLE_PALETTES if t == "dark" else STYLE_BUBBLE_PALETTES
+                fb_s = s_raw if s_raw in table else "anime"
+                bg_c, txt_c, bd_c, heart_c, star_c = table[fb_s]
             gdiplus.GdipCreateSolidFill(bg_c, ctypes.byref(palette_res["brush_bg"]))
             gdiplus.GdipCreateSolidFill(txt_c, ctypes.byref(palette_res["brush_txt"]))
             gdiplus.GdipCreatePen1(bd_c, ctypes.c_float(1.55), 2, ctypes.byref(palette_res["pen_border"]))
@@ -538,8 +695,9 @@ def start_pet(
             palette_res["heart_argb"] = heart_c
             palette_res["star_argb"] = star_c
             palette_res["txt_argb"] = txt_c
-            palette_res["style"] = s
+            palette_res["style"] = s_raw
             palette_res["theme"] = t
+            palette_res["mf_sig"] = mf_sig
 
         _apply_bubble_palette("anime", "light")
 
@@ -585,21 +743,56 @@ def start_pet(
             win_x = max(wl, wr - WIN_W - 12)
             win_y = max(wt, wb - WIN_H - 4)
 
+        def _initial_greeting() -> tuple[str, float]:
+            """优先读取 themes.json 中当日节气/节日主题的专属 greeting，其次内置节气彩蛋，最后回落时段问候。"""
+            md = datetime.datetime.now().strftime("%m-%d")
+            tmap, _ = _get_manifest_theme_map()
+            for t in tmap.values():
+                dr = t.get("date_range")
+                if isinstance(dr, list) and len(dr) == 2 and _match_md_range(md, str(dr[0]), str(dr[1])):
+                    g = t.get("greeting")
+                    if isinstance(g, list) and g:
+                        return str(random.choice([x for x in g if x]) or _time_greeting()), 5.6
+                    if isinstance(g, str) and g.strip():
+                        return g.strip(), 5.6
+            for s_md, e_md, g_pool in SEASONAL_FALLBACK_GREETINGS:
+                if _match_md_range(md, s_md, e_md):
+                    return random.choice(g_pool), 5.6
+            return _time_greeting(), 4.2
+
+        _init_msg, _init_dur = _initial_greeting()
+
         st = {
             "x": win_x,
             "y": win_y,
-            "size": PET_SIZE_DEFAULT,
+            "size": float(PET_SIZE_DEFAULT),
+            "target_size": float(PET_SIZE_DEFAULT),
+            "size_lock_until": 0.0,
+            "size_save_due": 0.0,
+            "last_frame_ts": time.time(),
             "phase": 0.0,
             "tick": 0,
             "connected": False,
             "down": 0,
             "up": 0,
             "node": "",
+            "delay": 0,
             "scene": "daily",
             "style": "anime",
             "theme": "light",
-            "bubble_text": _time_greeting(),
-            "bubble_until": time.time() + 4.2,
+            "capsule_enabled": True,
+            "pomo_mode": "",
+            "pomo_end": 0.0,
+            "pomo_done_count": 0,
+            "water_enabled": False,
+            "next_water_ts": 0.0,
+            "last_pet_event_ts": 0.0,
+            "rub_last_x": None,
+            "rub_last_dir": 0,
+            "rub_flips": [],
+            "last_rub_pat_ts": 0.0,
+            "bubble_text": _init_msg,
+            "bubble_until": time.time() + _init_dur,
             "dragging": False,
             "moved": False,
             "drag_announced": False,
@@ -632,9 +825,15 @@ def start_pet(
             "roam_seg_dur": 3.0,
             "roam_tilt": 0.0,
             "roam_hop_y": 0.0,
+            "roam_hop_phase": 0.0,
             "facing": 1,               # 1 朝右 / -1 朝左
             "roam_ignore_hover_until": 0.0,
             "next_roam_ts": time.time() + random.uniform(6.0, 10.0),
+            # 生动小动作状态机
+            "act_kind": "",
+            "act_t0": 0.0,
+            "act_dur": 0.0,
+            "next_act_ts": time.time() + random.uniform(7.5, 13.0),
             # 连戳计数 & 主动喝彩冷却
             "poke_times": [],
             "last_speed_cheer_ts": 0.0,
@@ -657,17 +856,17 @@ def start_pet(
             return ""
 
         def _snap_to_dock_edge():
-            sz = st["size"]
-            side = _detect_dock_side(st["x"], sz)
+            sz = int(round(st["size"]))
+            side = _detect_dock_side(int(round(st["x"])), sz)
             st["dock_side"] = side
             if not side:
                 return
             wl2, _wt2, wr2, _wb2 = _get_work_area()
             margin = (WIN_W - sz) // 2
             if side == "left":
-                st["x"] = wl2 - margin + 2
+                st["x"] = int(wl2 - margin + 2)
             elif side == "right":
-                st["x"] = wr2 - WIN_W + margin - 2
+                st["x"] = int(wr2 - WIN_W + margin - 2)
 
         def _trigger_bounce(amp: float = 0.13):
             st["bounce_start"] = time.time()
@@ -720,6 +919,20 @@ def start_pet(
                         "max_age": 38,
                         "seed": random.uniform(0.0, math.tau),
                     })
+                elif kind == "note":
+                    st["particles"].append({
+                        "kind": "note",
+                        "label": "♪" if random.random() > 0.35 else "♫",
+                        "x": cx + random.uniform(-sz * 0.34, sz * 0.34),
+                        "y": top_y + random.uniform(2.0, sz * 0.28),
+                        "vx": random.uniform(-0.65, 0.65),
+                        "vy": random.uniform(-1.45, -0.85),
+                        "size": 14.0,
+                        "color": palette_res["star_argb"] if i % 2 == 0 else palette_res["heart_argb"],
+                        "age": 0,
+                        "max_age": 30,
+                        "seed": random.uniform(0.0, math.tau),
+                    })
 
         # 后台守护线程异步拉取后端状态，避免在 Win32 UI 线程同步请求导致右键菜单或动画卡顿
         _bg_info_box = {"info": None}
@@ -746,12 +959,13 @@ def start_pet(
             st["down"] = float(info.get("down", 0) or 0)
             st["up"] = float(info.get("up", 0) or 0)
             st["node"] = str(info.get("node") or "")
+            st["delay"] = int(info.get("delay") or 0)
             st["scene"] = str(info.get("scene") or "daily")
-            new_sz = clamp_pet_size(info.get("size", st["size"]))
-            if new_sz != st["size"]:
-                st["size"] = new_sz
-                if st["dock_side"]:
-                    _snap_to_dock_edge()
+            if "capsule" in info and st["tick"] < 30:
+                st["capsule_enabled"] = bool(info.get("capsule"))
+            new_sz = clamp_pet_size(info.get("size", st["target_size"]))
+            if time.time() >= st["size_lock_until"] and abs(float(new_sz) - st["target_size"]) > 0.5:
+                st["target_size"] = float(new_sz)
             new_style = str(info.get("style") or "anime")
             new_theme = "dark" if str(info.get("theme") or "light") == "dark" else "light"
             prev_theme = st.get("theme")
@@ -764,7 +978,15 @@ def start_pet(
                 _trigger_bounce(0.09)
 
             now = time.time()
-            if announce_change and st["last_connected"] is not None and conn != st["last_connected"]:
+            pet_ev = str(info.get("pet_event") or "").strip()
+            pet_ev_ts = float(info.get("pet_event_ts") or 0.0)
+            if pet_ev and pet_ev_ts > st["last_pet_event_ts"]:
+                st["last_pet_event_ts"] = pet_ev_ts
+                st["bubble_text"] = pet_ev
+                st["bubble_until"] = now + 4.8
+                _trigger_bounce(0.16)
+                _spawn_particles("star", 5)
+            elif announce_change and st["last_connected"] is not None and conn != st["last_connected"]:
                 if conn:
                     node_s = f" · {_shorten(st['node'], 8)}" if st["node"] else ""
                     st["bubble_text"] = f"航线已连通{node_s}~"
@@ -774,12 +996,14 @@ def start_pet(
                     st["bubble_text"] = "先歇一会儿，双击叫醒我~"
                     _trigger_bounce(0.08)
                 st["bubble_until"] = now + 3.8
-            elif conn and st["down"] >= 4.0 * 1024 * 1024 and (now - st["last_speed_cheer_ts"]) > 90.0:
+            elif conn and st["down"] >= 5.0 * 1024 * 1024 and (now - st["last_speed_cheer_ts"]) > 65.0:
                 st["last_speed_cheer_ts"] = now
                 if now >= st["bubble_until"]:
-                    st["bubble_text"] = f"全速乘风破浪中~ ↓ {_fmt_speed(st['down'])}"
-                    st["bubble_until"] = now + 3.4
-                    _spawn_particles("star", 3)
+                    st["bubble_text"] = f"全速冲刺中~ ↓ {_fmt_speed(st['down'])}"
+                    st["bubble_until"] = now + 3.6
+                    _spawn_particles("star", 4)
+                    if not st["roaming"] and not st["dragging"] and st["roam_enabled"]:
+                        _trigger_action("joy_hops", announce=False)
 
             alert_msg = str(info.get("alert") or "").strip()
             if alert_msg and now >= st["bubble_until"]:
@@ -873,12 +1097,33 @@ def start_pet(
                     _draw_heart(p["x"], p["y"], p["size"] * (0.85 + 0.25 * (1.0 - t)), col)
                 elif kind == "star":
                     _draw_sparkle_star(p["x"], p["y"], p["size"] * (0.8 + 0.3 * math.sin(t * math.pi)), col)
-                elif kind == "zzz" and gp_zzz_font.value and gp_strfmt.value:
+                elif kind in ("zzz", "note") and gp_zzz_font.value and gp_strfmt.value:
                     br = ctypes.c_void_p()
                     if gdiplus.GdipCreateSolidFill(col, ctypes.byref(br)) == 0 and br.value:
                         rc = RectF(p["x"] - 14.0, p["y"] - 12.0, 28.0, 24.0)
-                        gdiplus.GdipDrawString(gfx, p.get("label", "z"), -1, gp_zzz_font, ctypes.byref(rc), gp_strfmt, br)
+                        lbl = p.get("label", "♪" if kind == "note" else "z")
+                        gdiplus.GdipDrawString(gfx, lbl, -1, gp_zzz_font, ctypes.byref(rc), gp_strfmt, br)
                         gdiplus.GdipDeleteBrush(br)
+
+        def _draw_ground_shadow(cx: float, base_y: float, sprite_w: float, lift_above: float):
+            """在角色脚下绘制随高度缩放与淡化的柔和投影，增强立体落地感。"""
+            h_ratio = max(0.0, min(1.0, float(lift_above) / 48.0))
+            sw = sprite_w * (0.56 - 0.22 * h_ratio)
+            sh = max(5.0, sw * 0.19)
+            alpha = int(round((0x34 if st["theme"] == "dark" else 0x26) * (1.0 - 0.62 * h_ratio)))
+            if alpha <= 4 or sw <= 12.0:
+                return
+            argb = (alpha << 24) | 0x000A141A
+            br = ctypes.c_void_p()
+            if gdiplus.GdipCreateSolidFill(argb, ctypes.byref(br)) == 0 and br.value:
+                gdiplus.GdipFillEllipse(
+                    gfx, br,
+                    ctypes.c_float(cx - sw * 0.5),
+                    ctypes.c_float(base_y - sh * 0.55),
+                    ctypes.c_float(sw),
+                    ctypes.c_float(sh),
+                )
+                gdiplus.GdipDeleteBrush(br)
 
         def _draw_speech_bubble(clean_text: str, top_y: float, head_cx: float):
             if not clean_text:
@@ -934,7 +1179,7 @@ def start_pet(
 
         def _compute_squash_stretch(now: float) -> tuple[float, float, int]:
             if st["dragging"] and st["moved"]:
-                return 0.95, 1.05, -6
+                return 0.94, 1.06, -6
             dt = now - st["bounce_start"]
             if 0.0 <= dt < 0.48 and st["bounce_amp"] > 0.0:
                 s = math.exp(-6.8 * dt) * math.sin(dt * 23.0) * st["bounce_amp"]
@@ -945,16 +1190,70 @@ def start_pet(
                 return 1.028, 1.028, -2
             return 1.0, 1.0, 0
 
+        def _compute_action_pose(now: float) -> tuple[float, float, float, float, float]:
+            """返回小动作与活体呼吸的叠加形变：(sx_mul, sy_mul, dy_add, rot_add, scale_x_3d)。"""
+            act = st["act_kind"]
+            if act:
+                t = max(0.0, min(1.0, (now - st["act_t0"]) / max(0.2, st["act_dur"])))
+                if act == "wiggle":
+                    env = math.sin(t * math.pi)
+                    rot = math.sin(t * math.tau * 2.5) * 12.5 * env
+                    sq = math.sin(t * math.tau * 5.0) * 0.045 * env
+                    return 1.0 + sq, 1.0 - sq, -abs(math.sin(t * math.pi * 2.0)) * 5.0, rot, 1.0
+                if act == "flip_spin":
+                    # 起跳 + 水平 cos 3D 翻面转圈 + 落地微压扁
+                    jump_y = -math.sin(t * math.pi) * 34.0
+                    spin_sx = math.cos(t * math.tau)
+                    if abs(spin_sx) < 0.08:
+                        spin_sx = 0.08 if spin_sx >= 0 else -0.08
+                    rot = math.sin(t * math.tau) * 11.0
+                    sy_m = 1.06 if t < 0.82 else (0.91 + (t - 0.82) * 0.5)
+                    return 1.0, sy_m, jump_y, rot, spin_sx
+                if act == "stretch":
+                    if t < 0.55:
+                        k = math.sin((t / 0.55) * math.pi * 0.5)
+                        return 1.0 - 0.12 * k, 1.0 + 0.15 * k, -4.0 * k, -3.5 * k, 1.0
+                    k2 = (t - 0.55) / 0.45
+                    reb = math.sin(k2 * math.pi)
+                    return 1.0 + 0.09 * reb, 1.0 - 0.08 * reb, 0.0, 2.5 * reb, 1.0
+                if act == "joy_hops":
+                    ph = t * math.pi * 3.0
+                    h = abs(math.sin(ph))
+                    # 起跳与滞空拉长，落地瞬间压扁（经典挤压拉伸）
+                    if h > 0.25:
+                        sx_m, sy_m = 0.93, 1.08
+                    else:
+                        sx_m, sy_m = 1.09, 0.91
+                    rot = math.sin(ph) * 6.5
+                    return sx_m, sy_m, -h * 26.0, rot, 1.0
+                if act == "look_curious":
+                    flip_s = -1.0 if (0.28 < t < 0.72) else 1.0
+                    rot = math.sin(t * math.tau * 1.5) * 9.5
+                    return 1.0, 1.02, -abs(math.sin(t * math.pi)) * 3.0, rot, flip_s
+
+            # 行走蹦跳时的动态挤压拉伸，让移动更有肉感
+            if st["roaming"] and st["roam_pause_until"] <= 0.0 and st["roam_leg_style"] == "hop":
+                h = abs(math.sin(st["roam_hop_phase"]))
+                if h > 0.35:
+                    return 0.94, 1.07, 0.0, 0.0, 1.0
+                return 1.07, 0.93, 0.0, 0.0, 1.0
+
+            # 平时待机细腻呼吸缩放 + 微幅摇摆，告别静止死板贴图
+            breath = math.sin(st["phase"])
+            sway = math.sin(st["phase"] * 0.5) * (1.7 if st["connected"] else 0.9)
+            return 1.0 - 0.011 * breath, 1.0 + 0.017 * breath, 0.0, sway, 1.0
+
         def _render(hwnd, force: bool = False):
             if not hwnd:
                 return
             now = time.time()
-            sz = st["size"]
-            amp = 4.6 if st["connected"] else 2.2
+            sz = float(st["size"])
+            amp = 3.8 if st["connected"] else 1.8
             dy = int(round(math.sin(st["phase"]) * amp))
             sx, sy, lift_y = _compute_squash_stretch(now)
-            draw_w = max(40, int(round(sz * sx)))
-            draw_h = max(40, int(round(sz * sy)))
+            act_sx, act_sy, act_dy, act_rot, act_flip_3d = _compute_action_pose(now)
+            draw_w = max(40, int(round(sz * sx * act_sx)))
+            draw_h = max(40, int(round(sz * sy * act_sy)))
             peek_dx = int(round(st["peek_offset"]))
 
             vis_bubble = (
@@ -962,39 +1261,93 @@ def start_pet(
                 if (st["bubble_text"] and now < st["bubble_until"])
                 else ""
             )
-            hop_dy = int(round(st["roam_hop_y"]))
-            tilt_deg = round(float(st["roam_tilt"]), 1)
-            flip_x = st["facing"] < 0
+            hop_dy = int(round(st["roam_hop_y"] + act_dy))
+            tilt_deg = round(float(st["roam_tilt"] + act_rot), 1)
+            scale_x = round((-1.0 if st["facing"] < 0 else 1.0) * act_flip_3d, 2)
             has_particles = bool(st["particles"])
+            is_animating = (
+                st["roaming"]
+                or bool(st["act_kind"])
+                or abs(st["target_size"] - st["size"]) > 0.25
+                or (now - st["bounce_start"]) < 0.5
+            )
+            capsule_txt = ""
+            if abs(peek_dx) < sz * 0.25:
+                if st["pomo_mode"] and st["pomo_end"] > 0.0:
+                    rem_s = max(0, int(round(st["pomo_end"] - now)))
+                    mm, ss = divmod(rem_s, 60)
+                    p_lbl = "专注" if st["pomo_mode"] == "focus" else "休息"
+                    if st["capsule_enabled"] and st["connected"] and st["down"] > 64 * 1024:
+                        capsule_txt = f"✦ {p_lbl} {mm:02d}:{ss:02d} · ↓{_fmt_speed(st['down'])}"
+                    else:
+                        capsule_txt = f"✦ {p_lbl} {mm:02d}:{ss:02d}"
+                elif st["capsule_enabled"]:
+                    if st["connected"]:
+                        d_str = f" · {st['delay']}ms" if st["delay"] > 0 else (" · 波动" if st["delay"] < 0 else "")
+                        capsule_txt = f"↓ {_fmt_speed(st['down'])}{d_str}"
+                    else:
+                        capsule_txt = "未连接"
+
             frame_key = (
-                st["x"], st["y"], draw_w, draw_h, dy + lift_y + hop_dy, peek_dx, tilt_deg, flip_x,
-                st["style"], st["theme"], st["connected"], vis_bubble,
+                st["x"], st["y"], draw_w, draw_h, dy + lift_y + hop_dy, peek_dx, tilt_deg, scale_x,
+                st["style"], st["theme"], st["connected"], vis_bubble, capsule_txt,
             )
             if not force and not has_particles and st.get("_last_frame_key") == frame_key:
                 return
             st["_last_frame_key"] = None if has_particles else frame_key
 
+            # 缩放/飞行/小动作动画期间用 HighQualityBilinear（5）提速 3 倍，静止时切回 HighQualityBicubic（7）极致清晰
+            want_interp = 5 if is_animating else 7
+            if st.get("_interp_mode") != want_interp:
+                gdiplus.GdipSetInterpolationMode(gfx, want_interp)
+                st["_interp_mode"] = want_interp
+
             gdiplus.GdipGraphicsClear(gfx, 0x00000000)
 
-            foot_y = WIN_H - 10 + dy + lift_y + hop_dy
+            base_foot_y = WIN_H - (28 if capsule_txt else 10)
+            foot_y = base_foot_y + dy + lift_y + hop_dy
             draw_x = (WIN_W - draw_w) // 2 + peek_dx
             draw_y = foot_y - draw_h
 
-            sprite = _get_sprite(st["style"], st["connected"])
+            # 绘制脚下随起跳高度变化的柔和阴影（贴边隐藏时不画）
+            if abs(peek_dx) < sz * 0.25:
+                lift_above = max(0.0, float(base_foot_y - foot_y))
+                _draw_ground_shadow(float(draw_x + draw_w * 0.5), float(base_foot_y + 1), float(draw_w), lift_above)
+
+            sprite = _get_sprite(st["style"], st["connected"] and st["delay"] >= 0)
             if sprite and sprite.value:
-                if abs(tilt_deg) > 0.15 or flip_x:
+                if abs(tilt_deg) > 0.15 or abs(scale_x - 1.0) > 0.01:
                     cx = float(draw_x + draw_w * 0.5)
                     cy = float(draw_y + draw_h * 0.55)
                     gdiplus.GdipTranslateWorldTransform(gfx, ctypes.c_float(cx), ctypes.c_float(cy), 0)
                     if abs(tilt_deg) > 0.15:
                         gdiplus.GdipRotateWorldTransform(gfx, ctypes.c_float(tilt_deg), 0)
-                    if flip_x:
-                        gdiplus.GdipScaleWorldTransform(gfx, ctypes.c_float(-1.0), ctypes.c_float(1.0), 0)
+                    if abs(scale_x - 1.0) > 0.01:
+                        gdiplus.GdipScaleWorldTransform(gfx, ctypes.c_float(scale_x), ctypes.c_float(1.0), 0)
                     gdiplus.GdipTranslateWorldTransform(gfx, ctypes.c_float(-cx), ctypes.c_float(-cy), 0)
                     gdiplus.GdipDrawImageRectI(gfx, sprite, draw_x, draw_y, draw_w, draw_h)
                     gdiplus.GdipResetWorldTransform(gfx)
                 else:
                     gdiplus.GdipDrawImageRectI(gfx, sprite, draw_x, draw_y, draw_w, draw_h)
+
+            if capsule_txt and gp_cap_font.value and gp_strfmt.value:
+                cw = min(210.0, max(92.0, len(capsule_txt) * 8.2 + 24.0))
+                ch = 21.0
+                cx_pill = float(draw_x + draw_w * 0.5)
+                px = max(6.0, min(float(WIN_W) - cw - 6.0, cx_pill - cw * 0.5))
+                py = float(WIN_H - ch - 4)
+                pr = ch * 0.5
+                pd = ch
+                p_path = ctypes.c_void_p()
+                gdiplus.GdipCreatePath(0, ctypes.byref(p_path))
+                gdiplus.GdipAddPathArc(p_path, px, py, pd, pd, 90.0, 180.0)
+                gdiplus.GdipAddPathArc(p_path, px + cw - pd, py, pd, pd, 270.0, 180.0)
+                gdiplus.GdipClosePathFigure(p_path)
+                gdiplus.GdipFillPath(gfx, palette_res["brush_bg"], p_path)
+                gdiplus.GdipDrawPath(gfx, palette_res["pen_border"], p_path)
+                gdiplus.GdipDeletePath(p_path)
+                p_rc = RectF(px + 6.0, py, cw - 12.0, ch)
+                gdiplus.GdipDrawString(gfx, capsule_txt, -1, gp_cap_font, ctypes.byref(p_rc), gp_strfmt, palette_res["brush_txt"])
 
             if has_particles:
                 _draw_particles()
@@ -1003,7 +1356,7 @@ def start_pet(
                 head_cx = float(WIN_W / 2.0 + peek_dx * 0.72)
                 _draw_speech_bubble(vis_bubble, float(draw_y - 46), head_cx)
 
-            pt_dst = wintypes.POINT(st["x"], st["y"])
+            pt_dst = wintypes.POINT(int(round(st["x"])), int(round(st["y"])))
             user32.UpdateLayeredWindow(
                 hwnd, screen_dc, ctypes.byref(pt_dst), ctypes.byref(sz_win),
                 mem_dc, ctypes.byref(pt_src), 0, ctypes.byref(blend), 2,  # ULW_ALPHA = 2
@@ -1045,22 +1398,27 @@ def start_pet(
         ID_PAT = 2015
         ID_ROAM_NOW = 2016
         ID_TOGGLE_ROAM = 2017
+        ID_PLAY_ACTION = 2018
+        ID_SCENE_GAME = 2019
+        ID_TOGGLE_CAPSULE = 2020
+        ID_TOGGLE_POMO = 2021
+        ID_TOGGLE_WATER = 2022
         ID_HIDE = 2006
         ID_QUIT = 2007
 
-        def _apply_size(new_sz: int):
+        def _apply_size(new_sz: int, from_wheel: bool = False):
             s = clamp_pet_size(new_sz)
-            st["size"] = s
-            if st["dock_side"]:
-                _snap_to_dock_edge()
+            now = time.time()
+            st["target_size"] = float(s)
+            st["size_lock_until"] = now + 2.2
+            st["size_save_due"] = now + 0.45
             st["bubble_text"] = f"体型已调整为 {s}px~"
-            st["bubble_until"] = time.time() + 2.0
-            _trigger_bounce(0.11)
-            if on_size_cb:
-                threading.Thread(target=on_size_cb, args=(s,), daemon=True).start()
+            st["bubble_until"] = now + 1.8
+            if not from_wheel:
+                _trigger_bounce(0.09)
 
         def _do_headpat():
-            sq = STYLE_QUOTES.get(st["style"]) or {}
+            sq = _get_style_quotes(st["style"])
             pool = sq.get("pat") or HEADPAT_QUOTES
             msg = random.choice(pool)
             if st["connected"] and st["down"] > 64 * 1024:
@@ -1078,19 +1436,27 @@ def start_pet(
             try:
                 conn = st["connected"]
                 sc = st["scene"]
-                cur_sz = st["size"]
+                cur_sz = int(round(st["target_size"]))
                 user32.AppendMenuW(hmenu, MF_STRING, ID_OPEN, "打开轻舟主界面")
                 user32.AppendMenuW(hmenu, MF_STRING, ID_PAT, "摸摸头互动 ♥")
+                user32.AppendMenuW(hmenu, MF_STRING, ID_PLAY_ACTION, "表演一个小动作 ♪")
                 user32.AppendMenuW(hmenu, MF_STRING, ID_ROAM_NOW, "出去溜达一圈 ✦")
                 user32.AppendMenuW(hmenu, MF_STRING, ID_TOGGLE_CONN, "断开连接" if conn else "一键连接")
                 user32.AppendMenuW(hmenu, MF_SEPARATOR, 0, None)
                 user32.AppendMenuW(hmenu, MF_STRING | (MF_CHECKED if sc == "daily" else 0), ID_SCENE_DAILY, "场景：日常冲浪")
                 user32.AppendMenuW(hmenu, MF_STRING | (MF_CHECKED if sc == "work" else 0), ID_SCENE_WORK, "场景：AI / 办公专线")
+                user32.AppendMenuW(hmenu, MF_STRING | (MF_CHECKED if sc == "game" else 0), ID_SCENE_GAME, "场景：低延迟游戏 (TUN)")
                 user32.AppendMenuW(hmenu, MF_STRING | (MF_CHECKED if sc == "saver" else 0), ID_SCENE_SAVER, "场景：极简省流")
                 user32.AppendMenuW(hmenu, MF_SEPARATOR, 0, None)
                 user32.AppendMenuW(hmenu, MF_STRING | (MF_CHECKED if cur_sz <= 145 else 0), ID_SIZE_S, "体型：小巧 (130px)")
                 user32.AppendMenuW(hmenu, MF_STRING | (MF_CHECKED if 145 < cur_sz < 215 else 0), ID_SIZE_M, "体型：标准 (184px)")
                 user32.AppendMenuW(hmenu, MF_STRING | (MF_CHECKED if cur_sz >= 215 else 0), ID_SIZE_L, "体型：大号 (240px)")
+                user32.AppendMenuW(
+                    hmenu,
+                    MF_STRING | (MF_CHECKED if st["capsule_enabled"] else 0),
+                    ID_TOGGLE_CAPSULE,
+                    "显示迷你悬浮网速胶囊",
+                )
                 user32.AppendMenuW(
                     hmenu,
                     MF_STRING | (MF_CHECKED if st["roam_enabled"] else 0),
@@ -1102,6 +1468,20 @@ def start_pet(
                     MF_STRING | (MF_CHECKED if st["edge_peek_enabled"] else 0),
                     ID_TOGGLE_PEEK,
                     "拖到屏幕边缘自动半藏探头",
+                )
+                user32.AppendMenuW(hmenu, MF_SEPARATOR, 0, None)
+                if st["pomo_mode"]:
+                    rem_s = max(0, int(round(st["pomo_end"] - time.time())))
+                    mm, ss = divmod(rem_s, 60)
+                    pomo_lbl = f"结束当前{'专注' if st['pomo_mode'] == 'focus' else '休息'} (剩 {mm:02d}:{ss:02d})"
+                    user32.AppendMenuW(hmenu, MF_STRING | MF_CHECKED, ID_TOGGLE_POMO, pomo_lbl)
+                else:
+                    user32.AppendMenuW(hmenu, MF_STRING, ID_TOGGLE_POMO, "开启 25 分钟番茄专注 ✦")
+                user32.AppendMenuW(
+                    hmenu,
+                    MF_STRING | (MF_CHECKED if st["water_enabled"] else 0),
+                    ID_TOGGLE_WATER,
+                    "每 45 分钟喝水 / 起身提醒 ♥",
                 )
                 user32.AppendMenuW(hmenu, MF_SEPARATOR, 0, None)
                 user32.AppendMenuW(hmenu, MF_STRING, ID_HIDE, "隐藏桌宠（可在外观设置恢复）")
@@ -1119,9 +1499,12 @@ def start_pet(
                 elif cmd == ID_PAT:
                     _do_headpat()
                     _render(hwnd, force=True)
+                elif cmd == ID_PLAY_ACTION:
+                    _trigger_action("", announce=True)
+                    _render(hwnd, force=True)
                 elif cmd == ID_ROAM_NOW:
                     _start_roam(manual=True)
-                    _step_roam(time.time())
+                    _step_roam(time.time(), 0.02)
                     _render(hwnd, force=True)
                 elif cmd == ID_TOGGLE_CONN:
                     st["bubble_text"] = "正在断开..." if conn else "正在启航..."
@@ -1138,6 +1521,16 @@ def start_pet(
                     st["bubble_until"] = time.time() + 2.5
                     _spawn_particles("star", 3)
                     threading.Thread(target=on_scene_cb, args=("work",), daemon=True).start()
+                elif cmd == ID_SCENE_GAME:
+                    st["bubble_text"] = "切换到低延迟游戏专线~"
+                    st["bubble_until"] = time.time() + 2.8
+                    _spawn_particles("star", 4)
+                    threading.Thread(target=on_scene_cb, args=("game",), daemon=True).start()
+                elif cmd == ID_TOGGLE_CAPSULE:
+                    st["capsule_enabled"] = not st["capsule_enabled"]
+                    st["bubble_text"] = "悬浮网速胶囊已开启~" if st["capsule_enabled"] else "悬浮网速胶囊已隐藏"
+                    st["bubble_until"] = time.time() + 2.0
+                    _render(hwnd, force=True)
                 elif cmd == ID_SCENE_SAVER:
                     st["bubble_text"] = "切换到极简省流~"
                     st["bubble_until"] = time.time() + 2.5
@@ -1168,6 +1561,33 @@ def start_pet(
                         st["peek_offset"] = 0.0
                         st["bubble_text"] = "已关闭贴边半藏~"
                     st["bubble_until"] = time.time() + 2.8
+                elif cmd == ID_TOGGLE_POMO:
+                    now_p = time.time()
+                    if st["pomo_mode"]:
+                        st["pomo_mode"] = ""
+                        st["pomo_end"] = 0.0
+                        st["bubble_text"] = "已结束当前番茄钟，随时可以重新开始~"
+                        st["bubble_until"] = now_p + 2.6
+                    else:
+                        st["pomo_mode"] = "focus"
+                        st["pomo_end"] = now_p + 25 * 60
+                        st["bubble_text"] = "✦ 25分钟番茄专注开始！我安静陪你冲刺~"
+                        st["bubble_until"] = now_p + 3.6
+                        _trigger_bounce(0.14)
+                        _spawn_particles("star", 4)
+                    _render(hwnd, force=True)
+                elif cmd == ID_TOGGLE_WATER:
+                    now_w = time.time()
+                    st["water_enabled"] = not st["water_enabled"]
+                    if st["water_enabled"]:
+                        st["next_water_ts"] = now_w + 45 * 60
+                        st["bubble_text"] = "♥ 已开启喝水/起身提醒，每 45 分钟叫你一次~"
+                        _spawn_particles("heart", 3)
+                    else:
+                        st["next_water_ts"] = 0.0
+                        st["bubble_text"] = "已关闭喝水/起身提醒~"
+                    st["bubble_until"] = now_w + 3.0
+                    _render(hwnd, force=True)
                 elif cmd == ID_HIDE:
                     threading.Thread(target=on_hide_cb, daemon=True).start()
                 elif cmd == ID_QUIT:
@@ -1316,7 +1736,7 @@ def start_pet(
             _trigger_bounce(0.12)
             _spawn_particles("star", 3)
             if manual or random.random() < 0.80:
-                sq = STYLE_QUOTES.get(st["style"]) or {}
+                sq = _get_style_quotes(st["style"])
                 pool = sq.get("roam_start") or ROAM_START_QUOTES
                 st["bubble_text"] = random.choice(pool)
                 st["bubble_until"] = now + 2.8
@@ -1334,12 +1754,97 @@ def start_pet(
                 _trigger_bounce(0.14)
                 _spawn_particles("star", 3)
                 if announce and random.random() < 0.72:
-                    sq = STYLE_QUOTES.get(st["style"]) or {}
+                    sq = _get_style_quotes(st["style"])
                     pool = sq.get("roam_end") or ROAM_END_QUOTES
                     st["bubble_text"] = random.choice(pool)
                     st["bubble_until"] = now + 2.8
 
-        def _step_roam(now: float):
+        def _trigger_action(kind: str = "", announce: bool = True):
+            """触发一个生动的小动作（摇摆、3D翻面转圈跳、伸懒腰、连跳撒欢、好奇歪头）。"""
+            now = time.time()
+            choices = ("wiggle", "flip_spin", "stretch", "joy_hops", "look_curious")
+            act = kind if kind in choices else random.choice(choices)
+            dur_map = {
+                "wiggle": 1.35,
+                "flip_spin": 1.15,
+                "stretch": 1.65,
+                "joy_hops": 1.35,
+                "look_curious": 1.45,
+            }
+            st["act_kind"] = act
+            st["act_t0"] = now
+            st["act_dur"] = dur_map[act]
+            st["next_act_ts"] = now + random.uniform(8.5, 16.5)
+
+            if act == "wiggle":
+                _spawn_particles("note", 3)
+                quotes = ["哼着小曲儿摇一摇 ♪", "今天心情超好~", "摇摇晃晃，快乐护航 ♪"]
+            elif act == "flip_spin":
+                _spawn_particles("star", 5)
+                quotes = ["看我空中转体 360 度！", "嘿咻~ 转个圈圈给你看！", "华丽转身 ✦"]
+            elif act == "stretch":
+                _spawn_particles("heart", 2)
+                quotes = ["唔—— 伸个大懒腰~", "活动一下筋骨，继续值班！", "哈欠~ 舒展一下~"]
+            elif act == "joy_hops":
+                _spawn_particles("note", 2)
+                _spawn_particles("star", 3)
+                quotes = ["蹦蹦跳跳真开心 ♪", "耶！活力满满~", "一二三，跳高高！"]
+            else:
+                _spawn_particles("star", 2)
+                quotes = ["让我瞅瞅你在看啥~", "左右看看，一切正常！", "发现什么好玩的了吗？"]
+
+            if announce and now >= st["bubble_until"]:
+                st["bubble_text"] = random.choice(quotes)
+                st["bubble_until"] = now + 2.6
+
+        def _step_action(now: float):
+            if st["dragging"]:
+                st["act_kind"] = ""
+                return
+            act = st["act_kind"]
+            if act:
+                if (now - st["act_t0"]) >= st["act_dur"]:
+                    st["act_kind"] = ""
+                    _trigger_bounce(0.08)
+                return
+            # 待机未漫游时，每隔 8.5~16.5 秒自动表演一个小动作，不再傻站着
+            if not st["roaming"] and not st["hovered"] and abs(st["peek_offset"]) < 8.0 and now >= st["next_act_ts"]:
+                _trigger_action("", announce=(random.random() < 0.55))
+
+        def _step_wellness(now: float):
+            """轻量处理番茄专注倒计时与每 45 分钟喝水/起身提醒（不抢焦点、不打扰全屏）。"""
+            pm = st["pomo_mode"]
+            if pm and st["pomo_end"] > 0.0 and now >= st["pomo_end"]:
+                if pm == "focus":
+                    st["pomo_done_count"] += 1
+                    st["pomo_mode"] = "break"
+                    st["pomo_end"] = now + 5 * 60
+                    cnt = st["pomo_done_count"]
+                    st["bubble_text"] = f"✦ 25分钟专注达成（今日第 {cnt} 轮）！起来歇 5 分钟吧~"
+                    st["bubble_until"] = now + 8.5
+                    _trigger_action("joy_hops", announce=False)
+                    _spawn_particles("heart", 4)
+                    _spawn_particles("star", 4)
+                else:
+                    st["pomo_mode"] = ""
+                    st["pomo_end"] = 0.0
+                    st["bubble_text"] = "✦ 5分钟休息结束啦，随时可以开启下一轮专注~"
+                    st["bubble_until"] = now + 6.5
+                    _trigger_action("wiggle", announce=False)
+                    _spawn_particles("star", 4)
+
+            if st["water_enabled"] and st["next_water_ts"] > 0.0 and now >= st["next_water_ts"]:
+                if st["dragging"] or abs(st["peek_offset"]) > 16.0:
+                    st["next_water_ts"] = now + 60.0
+                    return
+                st["next_water_ts"] = now + 45 * 60
+                if now >= st["bubble_until"]:
+                    st["bubble_text"] = random.choice(WATER_REMINDER_QUOTES)
+                    st["bubble_until"] = now + 7.5
+                _trigger_action("stretch", announce=False)
+                _spawn_particles("heart", 3)
+
+        def _step_roam(now: float, dt: float = 0.02):
             if st["dragging"]:
                 return
             if not st["roaming"]:
@@ -1347,37 +1852,36 @@ def start_pet(
                     _start_roam(manual=False)
                 else:
                     if abs(st["roam_tilt"]) > 0.05:
-                        st["roam_tilt"] *= 0.72
+                        st["roam_tilt"] *= 0.85
                     else:
                         st["roam_tilt"] = 0.0
                     if abs(st["roam_hop_y"]) > 0.1:
-                        st["roam_hop_y"] *= 0.65
+                        st["roam_hop_y"] *= 0.82
                     else:
                         st["roam_hop_y"] = 0.0
-                    # 歇息时偶尔自己转个身张望一下，更有活物感
-                    if st["roam_enabled"] and not st["hovered"] and st["tick"] % 95 == 0 and random.random() < 0.45:
-                        st["facing"] = -st["facing"]
+                    st["roam_hop_phase"] = 0.0
                 return
 
             # 鼠标悬停到桌宠身上时温柔悬停暂停；但手动点击「出去溜达一圈」后的起飞宽限期内不拦截
             if st["hovered"] and now >= st["roam_ignore_hover_until"]:
-                st["roam_seg_t0"] += 0.06
+                st["roam_seg_t0"] += dt
                 if st["roam_pause_until"] > now:
-                    st["roam_pause_until"] += 0.06
-                st["roam_tilt"] *= 0.8
-                st["roam_hop_y"] *= 0.75
+                    st["roam_pause_until"] += dt
+                st["roam_tilt"] *= 0.86
+                st["roam_hop_y"] *= 0.84
                 return
 
-            # 途经点短暂停留：东张西望、转身、小跳一下再继续出发
+            # 途经点短暂停留：东张西望、转身、顺手做个小动作再继续出发
             if st["roam_pause_until"] > 0.0:
-                st["roam_tilt"] *= 0.72
-                st["roam_hop_y"] *= 0.68
+                st["roam_tilt"] *= 0.84
+                st["roam_hop_y"] *= 0.82
+                st["roam_hop_phase"] = 0.0
                 rem = st["roam_pause_until"] - now
-                if not st["roam_pause_looked"] and rem < 0.85:
+                if not st["roam_pause_looked"] and rem < 0.95:
                     st["roam_pause_looked"] = True
                     st["facing"] = -st["facing"]
-                    if random.random() < 0.55:
-                        _trigger_bounce(0.09)
+                    if random.random() < 0.65 and not st["act_kind"]:
+                        _trigger_action(random.choice(("wiggle", "look_curious", "joy_hops")), announce=False)
                 if now >= st["roam_pause_until"]:
                     st["roam_pause_until"] = 0.0
                     st["roam_pause_looked"] = False
@@ -1403,32 +1907,44 @@ def start_pet(
             vx = (2.0 * om * (cx - x0) + 2.0 * u * (x1 - cx)) / dur
             if abs(vx) > 28.0:
                 st["facing"] = 1 if vx > 0 else -1
-            max_tilt = 13.5 if st["roam_leg_style"] == "dash" else 10.0
-            target_tilt = max(-max_tilt, min(max_tilt, vx * 0.025))
-            st["roam_tilt"] += (target_tilt - st["roam_tilt"]) * 0.28
 
             leg_style = st["roam_leg_style"]
+            waddle = 0.0
             if leg_style == "hop":
                 hops = max(2, min(9, int(round(st["roam_seg_dist"] / 115.0))))
-                st["roam_hop_y"] = -abs(math.sin(t * math.pi * hops)) * 26.0
+                ph = t * math.pi * hops
+                st["roam_hop_phase"] = ph
+                st["roam_hop_y"] = -abs(math.sin(ph)) * 28.0
+                waddle = math.sin(ph) * 4.8
             elif leg_style == "dash":
-                st["roam_hop_y"] = -abs(math.sin(t * math.pi * 3.0)) * 12.0
+                ph = t * math.pi * 3.0
+                st["roam_hop_phase"] = ph
+                st["roam_hop_y"] = -abs(math.sin(ph)) * 14.0
+                waddle = math.sin(ph * 2.0) * 3.2
             else:
-                st["roam_hop_y"] = -math.sin(t * math.pi * 2.0) * 7.5
+                ph = t * math.pi * 2.0
+                st["roam_hop_phase"] = ph
+                st["roam_hop_y"] = -math.sin(ph) * 8.5
+                waddle = math.sin(ph) * 2.8
+
+            max_tilt = 13.5 if leg_style == "dash" else 10.0
+            target_tilt = max(-max_tilt, min(max_tilt, vx * 0.025 + waddle))
+            st["roam_tilt"] += (target_tilt - st["roam_tilt"]) * min(1.0, 0.22 * (dt / 0.02))
 
             st["x"] = int(round(nx))
             st["y"] = int(round(ny))
 
-            spark_gap = 4 if leg_style == "dash" else 6
+            spark_gap = 12 if leg_style == "dash" else 18
             if st["tick"] % spark_gap == 0:
-                _spawn_particles("star" if random.random() < 0.75 else "heart", 1)
+                _spawn_particles(random.choice(("star", "star", "note", "heart")), 1)
 
             if t >= 1.0:
                 st["x"] = int(round(x1))
                 st["y"] = int(round(y1))
+                st["roam_hop_phase"] = 0.0
                 if st["roam_waypoints"]:
-                    # 在当前途经点停下来张望 1.1~2.3 秒，像真宠物一样到处瞅瞅再走
-                    st["roam_pause_until"] = now + random.uniform(1.1, 2.3)
+                    # 在当前途经点停下来张望 1.2~2.4 秒，像真宠物一样到处瞅瞅再走
+                    st["roam_pause_until"] = now + random.uniform(1.2, 2.4)
                     st["roam_pause_looked"] = False
                     _trigger_bounce(0.11)
                     if random.random() < 0.55:
@@ -1438,54 +1954,79 @@ def start_pet(
                     _stop_roam(land_bounce=True, announce=True)
                     _snap_to_dock_edge()
 
-        def _step_particles():
+        def _step_particles(dt_scale: float = 1.0):
             if not st["particles"]:
                 return
             alive = []
             for p in st["particles"]:
-                p["age"] += 1
+                p["age"] += dt_scale
                 if p["age"] >= p["max_age"]:
                     continue
                 sway = math.sin(p["age"] * 0.24 + p["seed"]) * 0.35
-                p["x"] += p["vx"] + sway
-                p["y"] += p["vy"]
+                p["x"] += (p["vx"] + sway) * dt_scale
+                p["y"] += p["vy"] * dt_scale
                 alive.append(p)
             st["particles"] = alive
 
         def _wnd_proc(hwnd, msg, wparam, lparam):
             if msg == WM_TIMER:
                 now = time.time()
+                dt = max(0.008, min(0.08, now - st["last_frame_ts"]))
+                st["last_frame_ts"] = now
+                dt_scale = dt / 0.06
                 st["tick"] += 1
                 spd_boost = 0.05 if (st["connected"] and st["down"] > 1.5 * 1024 * 1024) else 0.0
-                st["phase"] += (0.14 + spd_boost) if st["connected"] else 0.075
+                st["phase"] += ((0.14 + spd_boost) if st["connected"] else 0.075) * dt_scale
                 if st["phase"] > math.tau:
                     st["phase"] -= math.tau
 
-                if st["tick"] % 12 == 0:
+                # 丝滑弹簧插值缩放（消除跳变与卡顿）
+                sz_diff = st["target_size"] - st["size"]
+                if abs(sz_diff) > 0.25:
+                    st["size"] += sz_diff * min(1.0, 0.24 * (dt / 0.02))
+                    if st["dock_side"]:
+                        _snap_to_dock_edge()
+                elif sz_diff != 0.0:
+                    st["size"] = st["target_size"]
+
+                # 防抖落盘：停止缩放 0.45s 后再写一次配置，避免滚轮狂写磁盘卡顿
+                if st["size_save_due"] > 0.0 and now >= st["size_save_due"]:
+                    st["size_save_due"] = 0.0
+                    if on_size_cb:
+                        threading.Thread(
+                            target=on_size_cb,
+                            args=(int(round(st["target_size"])),),
+                            daemon=True,
+                        ).start()
+
+                if st["tick"] % 25 == 0:
                     _refresh_backend_state(announce_change=True)
-                if st["tick"] % 2 == 0:
+                if st["tick"] % 3 == 0:
                     _update_hover_and_peek(now)
 
-                _step_roam(now)
+                _step_roam(now, dt)
+                _step_action(now)
+                _step_wellness(now)
 
-                # 未连接小憩时，定时飘出轻柔的 zZz 睡眠粒子（贴边隐藏或漫游时不刷 zZz）
-                if not st["connected"] and not st["dragging"] and not st["roaming"] and abs(st["peek_offset"]) < 8.0:
-                    if st["tick"] % 42 == 0:
+                # 未连接小憩或节点异常时，定时飘出轻柔的 zZz 睡眠粒子；高速下载时喷射冲刺星光
+                if (not st["connected"] or st["delay"] < 0) and not st["dragging"] and not st["roaming"] and abs(st["peek_offset"]) < 8.0:
+                    if st["tick"] % 125 == 0:
                         _spawn_particles("zzz", 1)
-                elif st["connected"] and st["down"] > 2.0 * 1024 * 1024 and st["tick"] % 28 == 0:
+                elif st["connected"] and st["down"] >= 5.0 * 1024 * 1024 and st["tick"] % 24 == 0:
+                    _spawn_particles("star", 1)
+                elif st["connected"] and st["down"] > 2.0 * 1024 * 1024 and st["tick"] % 80 == 0:
                     _spawn_particles("star", 1)
 
-                _step_particles()
+                _step_particles(dt_scale)
                 _render(hwnd)
                 return 0
 
             if msg == WM_MOUSEWHEEL:
-                # Ctrl + 滚轮：无极调节桌宠大小
+                # Ctrl + 滚轮：丝滑无极调节桌宠大小
                 if (user32.GetKeyState(VK_CONTROL) & 0x8000) != 0:
                     delta = ctypes.c_short((wparam >> 16) & 0xFFFF).value
-                    step = 10 if delta > 0 else -10
-                    _apply_size(st["size"] + step)
-                    _render(hwnd, force=True)
+                    step = 12 if delta > 0 else -12
+                    _apply_size(int(round(st["target_size"])) + step, from_wheel=True)
                 return 0
 
             if msg == WM_LBUTTONDOWN:
@@ -1522,6 +2063,29 @@ def start_pet(
                         st["x"] = max(wl2 - 90, min(st["drag_win_x"] + dx, wr2 - WIN_W + 90))
                         st["y"] = max(wt2 - 60, min(st["drag_win_y"] + dy, wb2 - WIN_H + 80))
                         _render(hwnd, force=True)
+                else:
+                    # 鼠标来回轻蹭触发「摸摸头」爱心互动
+                    now_m = time.time()
+                    if (now_m - st["last_rub_pat_ts"]) > 2.6:
+                        lx = ctypes.c_short(lparam & 0xFFFF).value
+                        prev_x = st["rub_last_x"]
+                        if prev_x is not None:
+                            mdx = lx - prev_x
+                            if abs(mdx) >= 7:
+                                cur_dir = 1 if mdx > 0 else -1
+                                if st["rub_last_dir"] != 0 and cur_dir != st["rub_last_dir"]:
+                                    st["rub_flips"] = [t for t in st["rub_flips"] if now_m - t < 1.25]
+                                    st["rub_flips"].append(now_m)
+                                    if len(st["rub_flips"]) >= 4:
+                                        st["rub_flips"].clear()
+                                        st["last_rub_pat_ts"] = now_m
+                                        _do_headpat()
+                                        _trigger_action("joy_hops", announce=False)
+                                        _render(hwnd, force=True)
+                                st["rub_last_dir"] = cur_dir
+                                st["rub_last_x"] = lx
+                        else:
+                            st["rub_last_x"] = lx
                 return 0
 
             if msg == WM_LBUTTONUP:
@@ -1555,7 +2119,7 @@ def start_pet(
                         st["poke_times"] = [t for t in st["poke_times"] if now - t < 2.6]
                         st["poke_times"].append(now)
 
-                        sq = STYLE_QUOTES.get(st["style"]) or {}
+                        sq = _get_style_quotes(st["style"])
                         if len(st["poke_times"]) >= 4:
                             st["poke_times"].clear()
                             dizzy_pool = sq.get("dizzy") or DIZZY_QUOTES
@@ -1650,7 +2214,7 @@ def start_pet(
 
         _render(hwnd, force=True)
         user32.ShowWindow(hwnd, 4)  # SW_SHOWNOACTIVATE
-        user32.SetTimer(hwnd, 1, 60, None)  # ~16fps 丝滑动画与果冻回弹
+        user32.SetTimer(hwnd, 1, 20, None)  # ~50fps 丝滑缩放、果冻回弹与小动作动画
 
         msg = wintypes.MSG()
         try:

@@ -1659,6 +1659,34 @@ def download_subscription(sub_url: str) -> dict:
         return {"ok": False, "error": f"订阅下载失败：{e}"}
 
 
+def delete_subscription() -> dict:
+    """删除当前导入的订阅配置与元数据，并安全断开代理与内核。"""
+    try:
+        set_sysproxy(False)
+    except Exception:
+        pass
+    try:
+        stop_core()
+    except Exception:
+        pass
+    removed = []
+    for path, label in ((CONFIG_FILE, "config.yaml"), (META_FILE, "profile_meta.json")):
+        try:
+            if path.exists():
+                path.unlink()
+                removed.append(label)
+        except Exception as e:
+            return {"ok": False, "error": f"删除 {label} 失败：{e}"}
+    try:
+        prefs = load_prefs()
+        if "pinned_node" in prefs:
+            prefs["pinned_node"] = ""
+            save_prefs(prefs)
+    except Exception:
+        pass
+    return {"ok": True, "removed": removed, "profile": get_profile_info()}
+
+
 _open_window_lock = threading.Lock()
 _last_window_launch_ts = 0.0
 _WINDOW_LAUNCH_FILE = CONFIG_DIR / "window_launch.ts"
@@ -2570,6 +2598,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": "尚未保存订阅链接，请先粘贴导入一次"})
                 return
             self._send_json(download_subscription(saved_url))
+            return
+        if path == "/api/subscription/delete":
+            self._send_json(delete_subscription())
             return
         if path == "/api/bg":
             import base64

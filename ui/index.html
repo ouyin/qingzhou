@@ -688,7 +688,7 @@
           </div>
           <div class="row">
             <button class="btn" id="btnRefreshSub" style="display:none;">一键刷新</button>
-            <button class="btn" id="btnOpenDir">打开配置目录</button>
+            <button class="btn" id="btnDeleteSub" style="display:none;color:#dc2626;border-color:rgba(220,38,38,.32);background:rgba(220,38,38,.06);">删除订阅</button>
           </div>
         </div>
         <div id="pfQuotaWrap" style="display:none;margin-bottom:14px;">
@@ -733,6 +733,10 @@
           <div class="doc-item" style="flex-direction:row;align-items:center;justify-content:space-between;gap:10px;">
             <div><div class="dn">桌面与开始菜单图标</div><div class="dd" id="shortcutTxt">生成专属青玉波纹快捷方式</div></div>
             <button class="btn xs primary" id="btnInstallShortcuts">创建图标</button>
+          </div>
+          <div class="doc-item" style="flex-direction:row;align-items:center;justify-content:space-between;gap:10px;">
+            <div><div class="dn">本地配置目录</div><div class="dd">查看 config.yaml 与运行日志</div></div>
+            <button class="btn xs" id="btnOpenDir">打开目录</button>
           </div>
           <div class="doc-item" style="grid-column:1/-1;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
             <div>
@@ -1114,6 +1118,7 @@
     });
     document.getElementById("btnImportSub").addEventListener("click", importSub);
     document.getElementById("btnRefreshSub").addEventListener("click", refreshSub);
+    document.getElementById("btnDeleteSub").addEventListener("click", deleteSub);
     document.getElementById("btnRefreshLogs").addEventListener("click", loadLogs);
     document.getElementById("btnAddDirect").addEventListener("click", () => addCustomRule(document.getElementById("newRuleDomain").value, "DIRECT"));
     document.getElementById("btnAddProxy").addEventListener("click", () => addCustomRule(document.getElementById("newRuleDomain").value, "PROXY"));
@@ -1466,6 +1471,7 @@
         document.getElementById("pfMeta").textContent = "首次使用请在下方粘贴 Clash / Mihomo 订阅链接并点击「导入并更新」";
         document.getElementById("pfSource").textContent = "";
         document.getElementById("btnRefreshSub").style.display = "none";
+        document.getElementById("btnDeleteSub").style.display = "none";
         document.getElementById("pfQuotaWrap").style.display = "none";
         hintEl.style.display = "block";
         hintEl.textContent = "导入订阅后，这里会自动展示节点数量、已用套餐流量与到期时间，之后可随时一键刷新。";
@@ -1477,6 +1483,7 @@
       const srcEl = document.getElementById("pfSource");
       srcEl.textContent = p.source_url_masked ? `订阅来源：${p.source_url_masked}` : "";
       document.getElementById("btnRefreshSub").style.display = p.has_source_url ? "inline-block" : "none";
+      document.getElementById("btnDeleteSub").style.display = "inline-block";
       document.getElementById("pfHint").style.display = p.has_source_url ? "none" : "block";
       const u = p.userinfo || {};
       const wrap = document.getElementById("pfQuotaWrap");
@@ -1520,6 +1527,18 @@
       showToast((r.reloaded ? "订阅已刷新并热重载" : "订阅已刷新") + via);
       loadProfile();
       loadProxies();
+    }
+
+    async function deleteSub() {
+      const ok = confirm("确定删除当前订阅配置吗？\n\n删除后会自动断开连接并关闭系统代理，清除本地 config.yaml 与订阅记录（自定义分流规则会保留）。");
+      if (!ok) return;
+      showToast("正在删除订阅...");
+      const r = await api("/api/subscription/delete", { method: "POST" });
+      if (!r || !r.ok) return showToast((r && r.error) || "删除订阅失败", true);
+      showToast("订阅已删除");
+      await refreshStatus();
+      await loadProfile();
+      await loadProxies();
     }
 
     let curSettings = { autostart: false, auto_connect: false, allow_lan: false, pet_enabled: true };

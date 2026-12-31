@@ -1,7 +1,16 @@
 # -*- mode: python ; coding: utf-8 -*-
 from pathlib import Path
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 BASE_DIR = Path(SPECPATH)
+
+_webview_datas = []
+_webview_hidden = []
+try:
+    _webview_datas = collect_data_files('webview')
+    _webview_hidden = collect_submodules('webview')
+except Exception:
+    pass
 
 a = Analysis(
     [str(BASE_DIR / 'app.py')],
@@ -10,8 +19,8 @@ a = Analysis(
     datas=[
         (str(BASE_DIR / 'ui'), 'ui'),
         (str(BASE_DIR / 'core' / 'mihomo.exe'), 'core'),
-    ],
-    hiddenimports=[],
+    ] + _webview_datas,
+    hiddenimports=['clr', 'pythonnet', 'webview', 'webview.platforms.edgechromium'] + _webview_hidden,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

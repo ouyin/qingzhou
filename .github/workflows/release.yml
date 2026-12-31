@@ -77,7 +77,7 @@ jobs:
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pyinstaller
+          python -m pip install pyinstaller pywebview
 
       - name: Download Mihomo core (if not bundled in repo)
         shell: pwsh

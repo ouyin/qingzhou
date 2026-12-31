@@ -87,10 +87,12 @@ def _ensure_pyinstaller(force_upgrade: bool = False) -> int:
     if not force_upgrade:
         try:
             import PyInstaller  # noqa: F401
+            import webview  # noqa: F401
             return 0
         except ImportError:
             pass
-    r = subprocess.run([sys.executable, "-m", "pip", "install", "-U", "pyinstaller"], cwd=BASE_DIR)
+    pkgs = ["pyinstaller", "pywebview"]
+    r = subprocess.run([sys.executable, "-m", "pip", "install", "-U", *pkgs], cwd=BASE_DIR)
     return r.returncode
 
 

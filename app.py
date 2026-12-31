@@ -1793,7 +1793,39 @@ def _focus_existing_window() -> bool:
         return False
 
 
+_webview_window = None
+_allow_window_close = False
+
+
+def _show_webview_window() -> bool:
+    win = _webview_window
+    if win is None:
+        return False
+    try:
+        win.show()
+    except Exception:
+        pass
+    try:
+        win.restore()
+    except Exception:
+        pass
+    _focus_existing_window()
+    return True
+
+
+def _request_existing_focus(port: int) -> bool:
+    try:
+        req = urllib.request.Request(f"http://{WEB_HOST}:{port}/api/focus", method="GET")
+        with DIRECT_OPENER.open(req, timeout=0.8) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
 def open_desktop_window(url: str):
+    if _webview_window is not None:
+        _show_webview_window()
+        return
     with _open_window_lock:
         if _focus_existing_window():
             return
@@ -2025,7 +2057,12 @@ def _start_tray_icon(url: str):
             hicon = None
             try:
                 ico_path = str(ensure_xidu_icon())
-                hicon = user32.LoadImageW(None, ico_path, 1, 0, 0, 0x00000010 | 0x00000040)
+                # 显式按系统托盘小图标尺寸加载（SM_CXSMICON=49, SM_CYSMICON=50），避免高分屏/部分系统出现空白图标
+                cx = user32.GetSystemMetrics(49) or 16
+                cy = user32.GetSystemMetrics(50) or 16
+                hicon = user32.LoadImageW(None, ico_path, 1, cx, cy, 0x00000010)
+                if not hicon:
+                    hicon = user32.LoadImageW(None, ico_path, 1, 0, 0, 0x00000010 | 0x00000040)
             except Exception:
                 pass
             if not hicon:
@@ -2166,6 +2203,8 @@ def set_ui_style(style: str) -> dict:
 
 
 def shutdown_all():
+    global _allow_window_close
+    _allow_window_close = True
     _stop_desktop_pet()
     _stop_tray_icon()
     _clear_running_web_port()
@@ -2173,6 +2212,11 @@ def shutdown_all():
     _save_traffic_stats()
     set_sysproxy(False)
     stop_core()
+    if _webview_window is not None:
+        try:
+            _webview_window.destroy()
+        except Exception:
+            pass
     if server_ref:
         threading.Thread(target=server_ref.shutdown, daemon=True).start()
 
@@ -2257,6 +2301,11 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 self.send_response(404)
                 self.end_headers()
+            return
+
+        if path == "/api/focus":
+            threading.Thread(target=lambda: open_desktop_window(f"http://{WEB_HOST}:{WEB_PORT}"), daemon=True).start()
+            self._send_json({"ok": True})
             return
 
         if path == "/api/mascot":
@@ -2870,8 +2919,11 @@ def main():
                 break
             time.sleep(0.2)
     else:
-        # 普通启动：严格单实例检查，已有实例时只唤起窗口并退出，不产生第二个任务栏/托盘图标
+        # 普通启动：严格单实例检查，已有实例时优先通知主进程唤起托盘/后台窗口并退出
         if not _acquire_single_instance_mutex():
+            running_port = _read_running_web_port()
+            if _request_existing_focus(running_port):
+                return
             for _ in range(12):
                 if _focus_existing_window():
                     return
@@ -2882,14 +2934,14 @@ def main():
                         return
                     time.sleep(0.25)
                 return
-            running_port = _read_running_web_port()
             open_desktop_window("http://" + f"{WEB_HOST}:{running_port}")
             return
 
     # 如果端口仍被已有轻舟占用，直接唤起界面；若是其他软件占用则顺延空闲端口
     if not _is_port_free(WEB_HOST, WEB_PORT):
         if not elevated_relaunch and _is_existing_qingzhou(WEB_PORT):
-            open_desktop_window("http://" + f"{WEB_HOST}:{WEB_PORT}")
+            if not _request_existing_focus(WEB_PORT):
+                open_desktop_window("http://" + f"{WEB_HOST}:{WEB_PORT}")
             return
         WEB_PORT = _find_free_port(WEB_HOST, WEB_PORT + 1)
     url = "http://" + f"{WEB_HOST}:{WEB_PORT}"
@@ -2898,8 +2950,9 @@ def main():
     except Exception:
         pass
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    ico_path = ""
     try:
-        ensure_xidu_icon()
+        ico_path = str(ensure_xidu_icon())
     except Exception:
         pass
     _load_traffic_stats()
@@ -2907,7 +2960,8 @@ def main():
         server = ThreadingHTTPServer((WEB_HOST, WEB_PORT), Handler)
     except OSError:
         if not elevated_relaunch and _is_existing_qingzhou(WEB_PORT):
-            open_desktop_window(url)
+            if not _request_existing_focus(WEB_PORT):
+                open_desktop_window(url)
             return
         WEB_PORT = _find_free_port(WEB_HOST, WEB_PORT + 1)
         url = "http://" + f"{WEB_HOST}:{WEB_PORT}"
@@ -2920,9 +2974,48 @@ def main():
         _start_desktop_pet(url)
     threading.Thread(target=_traffic_collector_loop, daemon=True).start()
     threading.Timer(0.6, _auto_connect_on_boot).start()
-    threading.Timer(0.4, lambda: open_desktop_window(url)).start()
+
+    # 优先使用 pywebview (Edge WebView2) 作为独立原生桌面窗口，关闭时最小化到系统托盘
+    global _webview_window
+    webview_mod = None
+    if _is_windows():
+        try:
+            import webview as _wv
+            webview_mod = _wv
+        except Exception:
+            webview_mod = None
+
     try:
-        server.serve_forever()
+        if webview_mod is not None:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            win = webview_mod.create_window(
+                APP_NAME,
+                url,
+                width=1120,
+                height=750,
+                min_size=(860, 580),
+                background_color="#f4f8fa",
+            )
+
+            def _on_closing():
+                if _allow_window_close:
+                    return True
+                try:
+                    win.hide()
+                except Exception:
+                    pass
+                return False
+
+            win.events.closing += _on_closing
+            _webview_window = win
+            _mark_window_launch()
+            try:
+                webview_mod.start(gui="edgechromium", icon=ico_path or None)
+            except TypeError:
+                webview_mod.start(gui="edgechromium")
+        else:
+            threading.Timer(0.4, lambda: open_desktop_window(url)).start()
+            server.serve_forever()
     except KeyboardInterrupt:
         pass
     except Exception as e:
@@ -2931,6 +3024,7 @@ def main():
         except Exception:
             pass
     finally:
+        _webview_window = None
         _stop_desktop_pet()
         _stop_tray_icon()
         _clear_running_web_port()

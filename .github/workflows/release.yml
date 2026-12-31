@@ -231,13 +231,10 @@ jobs:
           path: release_artifacts/latest.json
           retention-days: 7
 
-  deploy-website:
+  prepare-website:
     needs: build-and-release
     if: ${{ needs.build-and-release.outputs.prerelease != 'true' }}
     runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -252,9 +249,19 @@ jobs:
         uses: actions/configure-pages@v5
 
       - name: Upload website artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v4
         with:
           path: website
+
+  deploy-website:
+    needs: prepare-website
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Wait for artifact index sync
+        run: sleep 10
 
       - name: Deploy to GitHub Pages
         id: deployment

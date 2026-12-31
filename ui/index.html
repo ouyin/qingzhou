@@ -1690,14 +1690,23 @@
         notesTxt.textContent = r.notes || "暂无更新说明。";
 
         const addLink = (label, href, primary) => {
-          if (!href) return;
+          if (!href || !/^https?:\/\//i.test(String(href).trim())) return;
+          const safeHref = String(href).trim();
           const a = document.createElement("a");
-          a.href = href;
+          a.href = safeHref;
           a.target = "_blank";
-          a.rel = "noopener";
+          a.rel = "noopener noreferrer";
           a.textContent = label;
           a.className = "btn xs" + (primary ? " primary" : "");
           a.style.textDecoration = "none";
+          a.addEventListener("click", async (ev) => {
+            ev.preventDefault();
+            try {
+              const res = await api("/api/open-url", { method: "POST", body: JSON.stringify({ url: safeHref }) });
+              if (res && res.ok) return;
+            } catch {}
+            window.open(safeHref, "_blank", "noopener,noreferrer");
+          });
           linksRow.appendChild(a);
         };
         if (r.installer && r.installer.url) addLink("下载标准安装包 (.exe)", r.installer.url, true);

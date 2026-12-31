@@ -541,22 +541,32 @@ def start_pet(
                 rect = RectF(bx + 8.0, by + 2.0, bw - 16.0, bh - 4.0)
                 gdiplus.GdipDrawString(gfx, clean_text, -1, gp_font, ctypes.byref(rect), gp_strfmt, palette_res["brush_txt"])
 
-        def _render(hwnd):
+        def _render(hwnd, force: bool = False):
             if not hwnd:
                 return
-            gdiplus.GdipGraphicsClear(gfx, 0x00000000)
-
             sz = st["size"]
-            pet_x = (WIN_W - sz) // 2
-            pet_base_y = WIN_H - sz - 8
             amp = 4.5 if st["connected"] else 2.2
             dy = int(round(math.sin(st["phase"]) * amp))
+            vis_bubble = (
+                _sanitize_display_text(st["bubble_text"])
+                if (st["bubble_text"] and time.time() < st["bubble_until"])
+                else ""
+            )
+            frame_key = (st["x"], st["y"], sz, dy, st["style"], st["connected"], vis_bubble)
+            if not force and st.get("_last_frame_key") == frame_key:
+                return
+            st["_last_frame_key"] = frame_key
+
+            gdiplus.GdipGraphicsClear(gfx, 0x00000000)
+
+            pet_x = (WIN_W - sz) // 2
+            pet_base_y = WIN_H - sz - 8
             sprite = _get_sprite(st["style"], st["connected"])
             if sprite and sprite.value:
                 gdiplus.GdipDrawImageRectI(gfx, sprite, pet_x, pet_base_y + dy, sz, sz)
 
-            if st["bubble_text"] and time.time() < st["bubble_until"]:
-                _draw_rounded_bubble(st["bubble_text"], float(pet_base_y - 48))
+            if vis_bubble:
+                _draw_rounded_bubble(vis_bubble, float(pet_base_y - 48))
 
             pt_dst = wintypes.POINT(st["x"], st["y"])
             user32.UpdateLayeredWindow(

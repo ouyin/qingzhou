@@ -1,3 +1,4 @@
+import atexit
 import ctypes
 import json
 import math
@@ -240,6 +241,7 @@ live_state = {
     "active": 0,
     "conns": [],
     "scene": "daily",
+    "current_node": "",
 }
 _last_save_ts = 0.0
 
@@ -499,13 +501,19 @@ def remove_shortcuts() -> dict:
     return {"ok": True, "removed": removed}
 
 
+_is_admin_cached: bool | None = None
+
+
 def is_admin() -> bool:
+    global _is_admin_cached
     if not _is_windows():
         return False
-    try:
-        return bool(ctypes.windll.shell32.IsUserAnAdmin())
-    except Exception:
-        return False
+    if _is_admin_cached is None:
+        try:
+            _is_admin_cached = bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except Exception:
+            _is_admin_cached = False
+    return _is_admin_cached
 
 
 def _check_tun_active() -> bool:
@@ -666,6 +674,8 @@ def enforce_pinned_hk_node(force_hk: bool = False) -> dict:
 
         if ginfo.get("now") != target:
             mihomo_request("PUT", f"/proxies/{urllib.parse.quote(gname, safe='')}", {"name": target}, timeout=3)
+        with stats_lock:
+            live_state["current_node"] = target
         prefs["pinned_node"] = target
         save_prefs(prefs)
         return {"ok": True, "group": gname, "node": target, "region": region}
@@ -710,27 +720,29 @@ def apply_custom_rules_to_yaml() -> dict:
     text = CONFIG_FILE.read_text(encoding="utf-8", errors="replace")
 
     pattern = re.compile(
-        rf"\n?\s*{re.escape(RULE_MARKER_START)}.*?{re.escape(RULE_MARKER_END)}\n?",
+        rf"\n?[ \t]*{re.escape(RULE_MARKER_START)}.*?{re.escape(RULE_MARKER_END)}\n?",
         flags=re.S,
     )
     text = pattern.sub("\n", text)
 
     primary_group = _get_primary_group_name()
     if rules:
-        block_lines = [f"    {RULE_MARKER_START}"]
+        m_indent = re.search(r"^rules:[ \t]*\n(?:[ \t]*#[^\n]*\n|[ \t]*\n)*([ \t]*)- ", text, flags=re.M)
+        indent = m_indent.group(1) if m_indent is not None else "  "
+        block_lines = [f"{indent}{RULE_MARKER_START}"]
         for r in rules:
             dom = r.get("domain", "").strip()
             act = r.get("action", "DIRECT").upper()
             target = "DIRECT" if act == "DIRECT" else ("REJECT" if act == "REJECT" else primary_group)
             if dom:
                 if re.match(r"^\d+\.\d+\.\d+\.\d+$", dom):
-                    block_lines.append(f"    - 'IP-CIDR,{dom}/32,{target},no-resolve'")
+                    block_lines.append(f"{indent}- 'IP-CIDR,{dom}/32,{target},no-resolve'")
                 else:
-                    block_lines.append(f"    - 'DOMAIN-SUFFIX,{dom},{target}'")
-        block_lines.append(f"    {RULE_MARKER_END}")
+                    block_lines.append(f"{indent}- 'DOMAIN-SUFFIX,{dom},{target}'")
+        block_lines.append(f"{indent}{RULE_MARKER_END}")
         block = "\n".join(block_lines) + "\n"
 
-        m = re.search(r"(^rules:\s*\n)", text, flags=re.M)
+        m = re.search(r"(^rules:[ \t]*\n)", text, flags=re.M)
         if m:
             idx = m.end()
             text = text[:idx] + block + text[idx:]
@@ -750,9 +762,34 @@ def apply_custom_rules_to_yaml() -> dict:
 
     reloaded = False
     if is_api_online():
+        prev_tun = False
+        prev_lan = None
+        prev_mode = None
+        try:
+            cur_cfg = mihomo_request("GET", "/configs", timeout=2.0)
+            prev_tun = bool((cur_cfg.get("tun") or {}).get("enable", False))
+            prev_lan = cur_cfg.get("allow-lan")
+            prev_mode = cur_cfg.get("mode")
+        except Exception:
+            pass
         try:
             mihomo_request("PUT", "/configs?force=true", {"path": str(CONFIG_FILE)}, timeout=6)
             reloaded = True
+            patch_payload = {}
+            if isinstance(prev_lan, bool):
+                patch_payload["allow-lan"] = prev_lan
+            if prev_mode in ("rule", "global", "direct"):
+                patch_payload["mode"] = prev_mode
+            if prev_tun and is_admin():
+                patch_payload["tun"] = {
+                    "enable": True,
+                    "stack": "mixed",
+                    "auto-route": True,
+                    "auto-detect-interface": True,
+                    "dns-hijack": ["any:53"],
+                }
+            if patch_payload:
+                mihomo_request("PATCH", "/configs", patch_payload, timeout=4)
         except Exception:
             pass
     return {"ok": True, "reloaded": reloaded, "count": len(rules)}
@@ -895,9 +932,11 @@ def _traffic_collector_loop():
     last_up_sum = None
     last_down_sum = None
     last_ts = time.time()
+    loop_tick = 0
 
     while True:
         time.sleep(2.0)
+        loop_tick += 1
         try:
             data = mihomo_request("GET", "/connections", timeout=2.0)
         except Exception:
@@ -906,6 +945,7 @@ def _traffic_collector_loop():
                 live_state["down"] = 0
                 live_state["active"] = 0
                 live_state["conns"] = []
+                live_state["current_node"] = ""
             continue
 
         now = time.time()
@@ -1066,6 +1106,18 @@ def _traffic_collector_loop():
             live_state["active"] = len(conns)
             live_state["conns"] = cur_list[:40]
 
+        if loop_tick % 5 == 1:
+            try:
+                pdata = mihomo_request("GET", "/proxies", timeout=1.5)
+                pdict = pdata.get("proxies", {})
+                for gname, ginfo in pdict.items():
+                    if ginfo.get("type") == "Selector" and gname != "GLOBAL":
+                        with stats_lock:
+                            live_state["current_node"] = str(ginfo.get("now") or "")
+                        break
+            except Exception:
+                pass
+
         if now - _last_save_ts > 15:
             _last_save_ts = now
             with stats_lock:
@@ -1084,9 +1136,17 @@ def _refresh_wininet():
         pass
 
 
-def get_sysproxy_status() -> dict:
+_sysproxy_cache: tuple[dict | None, float] = (None, 0.0)
+
+
+def get_sysproxy_status(force: bool = False) -> dict:
+    global _sysproxy_cache
     if not _is_windows():
         return {"enabled": False, "server": "", "supported": False}
+    now = time.time()
+    cached, ts = _sysproxy_cache
+    if not force and cached is not None and (now - ts) < 2.0:
+        return dict(cached)
     import winreg
 
     key_path = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings"
@@ -1097,12 +1157,15 @@ def get_sysproxy_status() -> dict:
                 server, _ = winreg.QueryValueEx(key, "ProxyServer")
             except FileNotFoundError:
                 server = ""
-            return {"enabled": bool(enabled), "server": str(server), "supported": True}
+            res = {"enabled": bool(enabled), "server": str(server), "supported": True}
+            _sysproxy_cache = (res, now)
+            return dict(res)
     except Exception as e:
         return {"enabled": False, "server": "", "supported": True, "error": str(e)}
 
 
 def set_sysproxy(enable: bool, server: str | None = None) -> dict:
+    global _sysproxy_cache
     if not _is_windows():
         return {"ok": False, "error": "系统代理开关仅支持 Windows"}
     import winreg
@@ -1122,8 +1185,9 @@ def set_sysproxy(enable: bool, server: str | None = None) -> dict:
                 if enable:
                     winreg.SetValueEx(key, "ProxyServer", 0, winreg.REG_SZ, target_server)
                     winreg.SetValueEx(key, "ProxyOverride", 0, winreg.REG_SZ, PROXY_OVERRIDE)
+            _sysproxy_cache = (None, 0.0)
             _refresh_wininet()
-            return {"ok": True, **get_sysproxy_status()}
+            return {"ok": True, **get_sysproxy_status(force=True)}
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
@@ -1190,7 +1254,7 @@ def kill_stale_mihomo():
         pid = int(raw) if raw.isdigit() else 0
         if pid > 0 and pid != os.getpid():
             subprocess.run(
-                ["taskkill", "/F", "/PID", str(pid)],
+                ["taskkill", "/F", "/PID", str(pid), "/FI", "IMAGENAME eq mihomo.exe"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=5,
@@ -1323,6 +1387,8 @@ def stop_core() -> dict:
                 core_proc.kill()
         core_proc = None
         core_start_ts = None
+        with stats_lock:
+            live_state["current_node"] = ""
         if core_log_handle:
             try:
                 core_log_handle.close()
@@ -1405,6 +1471,10 @@ def apply_scene(scene: str) -> dict:
             mihomo_request("PUT", f"/proxies/{urllib.parse.quote(gname, safe='')}", {"name": chosen}, timeout=3)
         with stats_lock:
             live_state["scene"] = scene
+            if scene == "saver":
+                live_state["current_node"] = "DIRECT"
+            elif chosen:
+                live_state["current_node"] = chosen
         return {"ok": True, "scene": scene, "node": chosen, "message": desc}
     except Exception as e:
         return {"ok": False, "error": f"切换场景失败：{e}"}
@@ -1580,11 +1650,20 @@ def get_profile_info() -> dict:
     }
 
 
-def _fetch_url_with_fallback(url: str, headers: dict, timeout: float = 15.0) -> tuple[str, dict, bool]:
+def _read_resp_bounded(resp, max_bytes: int) -> str:
+    raw = resp.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ValueError(f"远程响应体积超过安全上限（{max_bytes // (1024 * 1024)} MB）")
+    return raw.decode("utf-8", errors="replace")
+
+
+def _fetch_url_with_fallback(
+    url: str, headers: dict, timeout: float = 15.0, max_bytes: int = 15 * 1024 * 1024
+) -> tuple[str, dict, bool]:
     req = urllib.request.Request(url, headers=headers)
     try:
         with DIRECT_OPENER.open(req, timeout=timeout) as resp:
-            return resp.read().decode("utf-8", errors="replace"), dict(resp.headers.items()), False
+            return _read_resp_bounded(resp, max_bytes), dict(resp.headers.items()), False
     except Exception as direct_err:
         if not is_api_online():
             raise direct_err
@@ -1592,7 +1671,7 @@ def _fetch_url_with_fallback(url: str, headers: dict, timeout: float = 15.0) -> 
         proxy_opener = urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url}))
         req_retry = urllib.request.Request(url, headers=headers)
         with proxy_opener.open(req_retry, timeout=timeout) as resp:
-            return resp.read().decode("utf-8", errors="replace"), dict(resp.headers.items()), True
+            return _read_resp_bounded(resp, max_bytes), dict(resp.headers.items()), True
 
 
 def download_subscription(sub_url: str) -> dict:
@@ -1618,8 +1697,9 @@ def download_subscription(sub_url: str) -> dict:
         if not has_geoip:
             content = re.sub(r"^(\s*-\s*['\"]?GEOIP,)", r"# \1", content, flags=re.M)
             content = content.replace("geoip: true", "geoip: false")
-        if "external-controller:" not in content:
-            content = f"external-controller: '{MIHOMO_HOST}:{MIHOMO_PORT}'\n{content}"
+        # 移除订阅自带的顶层 secret / external-controller，防止热重载覆盖本地安全控制口或导致 401 鉴权失联
+        content = re.sub(r"^(?:secret|external-controller)\s*:[^\n]*\n?", "", content, flags=re.M)
+        content = f"external-controller: '{MIHOMO_HOST}:{MIHOMO_PORT}'\n{content}"
         if "mixed-port:" not in content:
             content = f"mixed-port: 7890\n{content}"
 
@@ -1952,6 +2032,8 @@ def _start_tray_icon(url: str):
 
             WM_DESTROY = 0x0002
             WM_CLOSE = 0x0010
+            WM_QUERYENDSESSION = 0x0011
+            WM_ENDSESSION = 0x0016
             WM_TRAY = 0x0400 + 20
             WM_LBUTTONDBLCLK = 0x0203
             WM_RBUTTONUP = 0x0205
@@ -2041,6 +2123,20 @@ def _start_tray_icon(url: str):
                     user32.DestroyMenu(hmenu)
 
             def _wnd_proc(hwnd, msg, wparam, lparam):
+                if msg == WM_QUERYENDSESSION:
+                    try:
+                        set_sysproxy(False)
+                    except Exception:
+                        pass
+                    return 1
+                if msg == WM_ENDSESSION:
+                    if wparam:
+                        try:
+                            set_sysproxy(False)
+                            _save_traffic_stats()
+                        except Exception:
+                            pass
+                    return 0
                 if msg == WM_TRAY:
                     if lparam == WM_LBUTTONDBLCLK:
                         threading.Thread(target=open_desktop_window, args=(url,), daemon=True).start()
@@ -2116,12 +2212,13 @@ def _pet_get_state() -> dict:
         down = live_state.get("down", 0)
         up = live_state.get("up", 0)
         scene = live_state.get("scene", "daily")
+        cur_node = live_state.get("current_node", "")
     prefs = load_prefs()
     return {
         "connected": bool(is_core_running() or is_api_online()),
         "down": down,
         "up": up,
-        "node": prefs.get("pinned_node", ""),
+        "node": cur_node or prefs.get("pinned_node", ""),
         "scene": scene,
         "style": prefs.get("ui_style", "anime"),
         "size": int(prefs.get("pet_size", 184)),
@@ -2240,6 +2337,13 @@ def shutdown_all():
         threading.Thread(target=server_ref.shutdown, daemon=True).start()
 
 
+class _RequestBodyError(Exception):
+    def __init__(self, msg: str, status: int = 400):
+        super().__init__(msg)
+        self.msg = msg
+        self.status = status
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         return
@@ -2252,12 +2356,23 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _read_json(self) -> dict:
-        length = int(self.headers.get("Content-Length", "0"))
+    def _read_json(self, max_bytes: int = 1024 * 1024) -> dict:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            raise _RequestBodyError("非法的 Content-Length", 400)
         if length <= 0:
             return {}
-        raw = self.rfile.read(length).decode("utf-8")
-        return json.loads(raw) if raw else {}
+        if length > max_bytes:
+            raise _RequestBodyError(f"请求体过大（上限 {max_bytes // (1024 * 1024)} MB）", 413)
+        try:
+            raw = self.rfile.read(length).decode("utf-8")
+            parsed = json.loads(raw) if raw else {}
+        except Exception:
+            raise _RequestBodyError("JSON 请求体格式无效", 400)
+        if not isinstance(parsed, dict):
+            raise _RequestBodyError("JSON 请求体必须为对象", 400)
+        return parsed
 
     def _serve_cached_file(self, p: Path, ctype: str, cache_max_age: int = 0):
         st = p.stat()
@@ -2288,6 +2403,10 @@ class Handler(BaseHTTPRequestHandler):
         }
         if host not in allowed_hosts:
             self._send_json({"ok": False, "error": "禁止非本地 Host 访问"}, 403)
+            return False
+        sec_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if sec_site == "cross-site":
+            self._send_json({"ok": False, "error": "禁止外部跨站网页访问本地接口"}, 403)
             return False
         return True
 
@@ -2563,6 +2682,9 @@ class Handler(BaseHTTPRequestHandler):
                         delays[name] = hist[-1].get("delay", 0)
                     if info.get("type") in ("Selector", "URLTest", "Fallback", "LoadBalance") and name != "GLOBAL":
                         groups.append({"name": name, "type": info.get("type"), "now": info.get("now", ""), "all": info.get("all", [])})
+                if groups:
+                    with stats_lock:
+                        live_state["current_node"] = str(groups[0].get("now") or "")
                 self._send_json({"ok": True, "groups": groups, "delays": delays, "types": types})
             except Exception as e:
                 self._send_json({"ok": False, "error": str(e)}, 502)
@@ -2573,11 +2695,15 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path.startswith("/api/delay/"):
-            node = path[len("/api/delay/") :]
+            raw_node = urllib.parse.unquote(path[len("/api/delay/") :]).strip()
+            if not raw_node or "/" in raw_node or "\\" in raw_node or raw_node in (".", ".."):
+                self._send_json({"ok": False, "delay": 0, "error": "无效的节点名称"}, 400)
+                return
+            safe_node = urllib.parse.quote(raw_node, safe="")
             try:
                 res = mihomo_request(
                     "GET",
-                    f"/proxies/{node}/delay?timeout=5000&url={urllib.parse.quote(DELAY_TEST_URL, safe='')}",
+                    f"/proxies/{safe_node}/delay?timeout=5000&url={urllib.parse.quote(DELAY_TEST_URL, safe='')}",
                     timeout=6,
                 )
                 self._send_json({"ok": True, "delay": res.get("delay", 0)})
@@ -2588,6 +2714,12 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json({"error": "Not found"}, 404)
 
     def do_POST(self):
+        try:
+            self._handle_post()
+        except _RequestBodyError as e:
+            self._send_json({"ok": False, "error": e.msg}, e.status)
+
+    def _handle_post(self):
         if not self._check_write_auth():
             return
         path = urllib.parse.urlparse(self.path).path
@@ -2672,7 +2804,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/bg":
             import base64
-            body = self._read_json()
+            body = self._read_json(max_bytes=22 * 1024 * 1024)
             raw = str(body.get("data") or "")
             if "," in raw and raw.startswith("data:"):
                 raw = raw.split(",", 1)[1]
@@ -2759,6 +2891,22 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:
                 self._send_json({"ok": False, "error": str(e), "path": target})
             return
+        if path == "/api/open-url":
+            body = self._read_json()
+            target_url = str(body.get("url") or "").strip()
+            parsed_u = urllib.parse.urlparse(target_url)
+            if parsed_u.scheme not in ("http", "https") or not parsed_u.netloc:
+                self._send_json({"ok": False, "error": "仅允许打开有效的 http/https 链接"}, 400)
+                return
+            try:
+                if _is_windows() and hasattr(os, "startfile"):
+                    os.startfile(target_url)
+                else:
+                    webbrowser.open(target_url)
+                self._send_json({"ok": True})
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e)}, 500)
+            return
         if path == "/api/traffic/reset":
             with stats_lock:
                 traffic_stats["total_up"] = 0
@@ -2782,44 +2930,56 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json({"error": "Not found"}, 404)
 
     def do_PUT(self):
-        if not self._check_write_auth():
-            return
-        path = urllib.parse.urlparse(self.path).path
-        if path.startswith("/api/proxies/"):
-            group = path[len("/api/proxies/") :]
-            body = self._read_json()
-            node_name = body.get("name", "")
-            try:
-                mihomo_request("PUT", f"/proxies/{group}", {"name": node_name}, timeout=3)
-                decoded_group = urllib.parse.unquote(group)
-                if decoded_group == _get_primary_group_name() and node_name not in ("自动选择", "故障转移"):
-                    prefs = load_prefs()
-                    if prefs.get("lock_ip", True):
-                        prefs["pinned_node"] = node_name
-                        save_prefs(prefs)
-                self._send_json({"ok": True, "pinned_node": node_name})
-            except Exception as e:
-                self._send_json({"ok": False, "error": str(e)}, 502)
-            return
-        self._send_json({"error": "Not found"}, 404)
+        try:
+            if not self._check_write_auth():
+                return
+            path = urllib.parse.urlparse(self.path).path
+            if path.startswith("/api/proxies/"):
+                decoded_group = urllib.parse.unquote(path[len("/api/proxies/") :]).strip()
+                if not decoded_group or "/" in decoded_group or "\\" in decoded_group or decoded_group in (".", ".."):
+                    self._send_json({"ok": False, "error": "无效的策略组名称"}, 400)
+                    return
+                safe_group = urllib.parse.quote(decoded_group, safe="")
+                body = self._read_json()
+                node_name = str(body.get("name") or "").strip()
+                try:
+                    mihomo_request("PUT", f"/proxies/{safe_group}", {"name": node_name}, timeout=3)
+                    if decoded_group == _get_primary_group_name():
+                        with stats_lock:
+                            live_state["current_node"] = node_name
+                        if node_name not in ("自动选择", "故障转移"):
+                            prefs = load_prefs()
+                            if prefs.get("lock_ip", True):
+                                prefs["pinned_node"] = node_name
+                                save_prefs(prefs)
+                    self._send_json({"ok": True, "pinned_node": node_name})
+                except Exception as e:
+                    self._send_json({"ok": False, "error": str(e)}, 502)
+                return
+            self._send_json({"error": "Not found"}, 404)
+        except _RequestBodyError as e:
+            self._send_json({"ok": False, "error": e.msg}, e.status)
 
     def do_PATCH(self):
-        if not self._check_write_auth():
-            return
-        path = urllib.parse.urlparse(self.path).path
-        if path == "/api/mode":
-            body = self._read_json()
-            mode = body.get("mode", "rule")
-            if mode not in ("rule", "global", "direct"):
-                self._send_json({"ok": False, "error": "不支持的模式"}, 400)
+        try:
+            if not self._check_write_auth():
                 return
-            try:
-                mihomo_request("PATCH", "/configs", {"mode": mode}, timeout=3)
-                self._send_json({"ok": True, "mode": mode})
-            except Exception as e:
-                self._send_json({"ok": False, "error": f"切换模式失败：{e}"}, 502)
-            return
-        self._send_json({"error": "Not found"}, 404)
+            path = urllib.parse.urlparse(self.path).path
+            if path == "/api/mode":
+                body = self._read_json()
+                mode = body.get("mode", "rule")
+                if mode not in ("rule", "global", "direct"):
+                    self._send_json({"ok": False, "error": "不支持的模式"}, 400)
+                    return
+                try:
+                    mihomo_request("PATCH", "/configs", {"mode": mode}, timeout=3)
+                    self._send_json({"ok": True, "mode": mode})
+                except Exception as e:
+                    self._send_json({"ok": False, "error": f"切换模式失败：{e}"}, 502)
+                return
+            self._send_json({"error": "Not found"}, 404)
+        except _RequestBodyError as e:
+            self._send_json({"ok": False, "error": e.msg}, e.status)
 
 
 def _auto_connect_on_boot():
@@ -2918,6 +3078,40 @@ def _clear_running_web_port() -> None:
         pass
 
 
+_ctrl_handler_ref = None
+_exit_hooks_registered = False
+
+
+def _register_primary_exit_hooks() -> None:
+    """仅在获取单实例主服务后注册退出与系统关机/注销钩子，确保异常终止或关机时清理系统代理而不误关主实例代理。"""
+    global _ctrl_handler_ref, _exit_hooks_registered
+    if _exit_hooks_registered:
+        return
+    _exit_hooks_registered = True
+
+    def _safe_cleanup():
+        try:
+            set_sysproxy(False)
+        except Exception:
+            pass
+
+    atexit.register(_safe_cleanup)
+    if _is_windows():
+        try:
+            HandlerRoutine = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_uint)
+
+            def _on_ctrl(ctrl_type):
+                # CTRL_CLOSE_EVENT=2, CTRL_LOGOFF_EVENT=5, CTRL_SHUTDOWN_EVENT=6
+                if ctrl_type in (0, 1, 2, 5, 6):
+                    _safe_cleanup()
+                return 0
+
+            _ctrl_handler_ref = HandlerRoutine(_on_ctrl)
+            ctypes.windll.kernel32.SetConsoleCtrlHandler(_ctrl_handler_ref, 1)
+        except Exception:
+            pass
+
+
 def main():
     global server_ref, WEB_PORT
     if "--install" in sys.argv:
@@ -2986,6 +3180,7 @@ def main():
         url = "http://" + f"{WEB_HOST}:{WEB_PORT}"
         server = ThreadingHTTPServer((WEB_HOST, WEB_PORT), Handler)
     server_ref = server
+    _register_primary_exit_hooks()
     _save_running_web_port(WEB_PORT)
     _start_tray_icon(url)
     _pet_url_ref[0] = url

@@ -30,7 +30,7 @@ except Exception:
 # 轻舟 — 独立极简智能代理客户端后端（零第三方依赖）
 # ==============================================================================
 APP_NAME = "轻舟"
-APP_VERSION = "1.4.12"
+APP_VERSION = "1.4.13"
 VALID_UI_STYLES = ("anime", "xianxia", "apocalypse", "cyberpunk", "minimal")
 REGION_KEYWORDS = {
     "香港": ("香港", "HK", "Hong Kong", "HongKong"),
